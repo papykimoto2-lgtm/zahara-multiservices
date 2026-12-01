@@ -211,6 +211,207 @@ Toute modification de paramètre est **annoncée aux équipes** avant applicatio
 **Contrôles** : une étape ne démarre ni ne se termine avant ses étapes préalables **[bloquant]**, sauf dérogation motivée du responsable du dossier (journalisée) ; la clôture du dossier exige le **retrait du titre foncier** ; étape à justificatif : preuve obligatoire. « Terminé » ne signifie pas « accordé » : la décision de l'administration (certificat, titre) se prouve par le document officiel reçu.
 **Preuve** : événement « Dossier ouvert » ; événement par changement de statut ; pièces jointes ; certificat foncier et titre foncier archivés au dossier. **Délais** : les délais indiqués sont des valeurs indicatives de l'ERP (total 618 jours), à ajuster dans Modèles de dossier ; la procédure ne fixe aucun délai, hors l'enquête villageoise d'un mois.
 
+**Contrôles ruraux (lot L3)** — Foncier › 2.6 Foncier rural. Appliqués automatiquement aux étapes de la procédure rurale :
+
+| Étape | Condition pour la démarrer ou la terminer |
+|---|---|
+| Ouverture de l'enquête | Une enquête officielle est enregistrée (statut ouverte) |
+| Clôture de l'enquête | Échéance atteinte (30 jours par défaut, réglable par enquête) **et** bornage contradictoire réalisé, procès-verbal référencé, au moins un riverain présent |
+| Réunion de validation, certificat foncier | Aucune opposition active (ouverte ou en médiation) sur la parcelle |
+
+- **Opposition** : enregistrer motif et opposant ; issue obligatoire pour la lever, la rejeter ou la marquer jugée. Tant qu'elle est active, la certification est suspendue.
+- **Clôture d'enquête avant l'échéance** : administrateur, motif obligatoire.
+- **Dérogation** à un contrôle : administrateur, motif obligatoire, journalisée dans le dossier.
+- **Comité villageois** : fiche du village (chef, membres, mandat, PV de désignation) ; un mandat expiré est signalé.
+- **Désactiver** les contrôles : paramètre `fon_controle_rural = false`.
+- **Base de données** : `supabase/foncier_urbain_rural_l3.sql` (à exécuter sur chaque projet) applique les mêmes règles de forme côté serveur.
+
+**Droits et patrimoine (lot L5)** — Foncier › 2.6 Foncier rural & droits. Valable pour les parcelles urbaines et rurales.
+
+| Vue | Règle |
+|---|---|
+| Propriétaires | Chaîne de propriété datée. Quotes-parts des propriétaires actuels ≤ 100 %. « Transférer » clôt l'ancien et crée le nouveau (origine du droit et référence de l'acte obligatoires) |
+| Charges & servitudes | Hypothèque et saisie exigent une référence. **Active : la cession de la parcelle est bloquée** (administrateur + motif pour passer outre, journalisé). Mainlevée : référence obligatoire |
+| Exploitations | Surfaces en cours cumulées ≤ superficie de la parcelle |
+| Contrats | Brouillon → Activer (génère l'échéancier de redevances) → Encaisser (montant exact + référence) → Résilier (motif). Redevance périodique : date de fin obligatoire. Après un premier encaissement, redevance et période sont figées. Impayés signalés |
+| Ayants droit | Parcelles et part des droits ; total par parcelle ≤ 100 % |
+| Titres | CF, ACD, TF…, numéro unique par type, titre mère (ex. CF → TF) |
+
+Limites : les redevances ne génèrent pas encore d'écriture comptable ; les paiements partiels ne sont pas gérés. Base de données : `supabase/foncier_urbain_rural_l5.sql`.
+
+**Saisie terrain sur téléphone (lot L6)** — Foncier › 2.6 › 📱 Terrain. À utiliser sur le téléphone, sur le terrain.
+
+| Geste | Comportement |
+|---|---|
+| 📍 Ma position = nouvelle borne | Prend la position GPS, la convertit en UTM, ajoute la borne à la parcelle avec sa précision. Précision au-delà de 20 m : confirmation demandée. Point à moins de 1 m d'une borne existante : refusé. Point qui ferait recouvrir une autre parcelle : refusé et annulé |
+| 📷 Photo géolocalisée | Ouvre l'appareil photo, réduit l'image à 1280 px, l'enregistre avec la position GPS (si indisponible : enregistrée sans position, avec un avertissement) |
+| ✍ Signatures (Bornages) | Chaque riverain signe au doigt dans le cadre ; la signature vaut présence. Un cadre vide ou un simple point est refusé |
+
+- **Hors-ligne** : les saisies sont gardées sur le téléphone et envoyées au retour du réseau. L'écran affiche l'état du réseau et le nombre d'envois en attente.
+- Le GPS exige l'autorisation de localisation du navigateur pour ce site.
+- Une précision de 3 à 5 m est normale à découvert ; sous couvert végétal, elle se dégrade.
+
+**Pilotage et alertes (lot L7)** — Foncier › 2.6 › 📊 Pilotage & alertes. Le badge de l'onglet 2.6 compte les alertes rouges et orange.
+
+| Alerte | Seuil |
+|---|---|
+| Enquête à clôturer | Orange à l'échéance ; rouge au-delà de 15 jours de retard ; info 7 jours avant |
+| Opposition active | Orange après 30 jours ; rouge après 90 jours |
+| Bornage convoqué | Orange si la date est passée sans constat |
+| Comité villageois | Orange si le mandat est expiré ; info 30 jours avant |
+| Contrat | Rouge si redevance impayée ; orange si échu |
+| Charge active | Info si sa date de fin est dépassée (vérifier la mainlevée) |
+
+Indicateurs : parcelles et hectares par régime, coût à l'hectare, parcelles par statut, certificats fonciers, ACD et TF, délai moyen par procédure, enquêtes (ouvertes, en retard), oppositions, charges bloquantes, risque élevé, contrats, redevances encaissées et impayées, surface exploitée. Export CSV des alertes.
+
+**Audit foncier pré-acquisition (lot L8)** — Foncier › 2.6 › 🛡 Audit pré-acquisition. Protocole AUD-FON-MENKO-02 : 19 points de contrôle en 4 axes (légitimité coutumière, statut juridique et domanial, technique et topographique, sécurisation contractuelle), dont 13 bloquants (NO-GO) et 6 majeurs.
+
+**Règle d'or** : aucun protocole d'accord définitif avec une chefferie ou une famille, aucun acompte supérieur aux frais de levé, tant que l'audit n'a pas reçu la décision GO du comité. Dans l'ERP, **sortir de l'étape « Négociation » d'une opération (Acquisition & Aménagement Foncier) exige un audit décidé GO** (administrateur + motif pour passer outre, journalisé ; paramètre `fon_audit_obligatoire = false` pour désactiver). Le blocage des décaissements eux-mêmes n'est pas automatisé : il reste une règle de contrôle interne.
+
+| Règle | Détail |
+|---|---|
+| Un audit par opération | Ouvrir depuis la liste ; un nouvel audit n'est possible qu'après un NO-GO |
+| Point « Conforme » | La référence de la pièce justificative est obligatoire ; validateur et date enregistrés |
+| « Non conforme », « Non applicable » | Motif obligatoire. « Non applicable » sur un point bloquant : administrateur (sauf AUD-JUR-05 hors zone rurale) ; impossible pour AUD-JUR-05 en zone rurale |
+| Verdict automatique | NO-GO (un bloquant non conforme) · EN COURS (point à vérifier, ou bloquant en régularisation) · GO AVEC RÉSERVES (un majeur non conforme ou en régularisation) · GO |
+| Décision du comité | GO : verdict GO ou GO avec réserves (motif obligatoire) et 3 visas nommés (chargé de suivi foncier, direction juridique ou notaire, direction générale). NO-GO : motif obligatoire. **La décision est définitive** : points et visas verrouillés |
+| Indices ERP | Pour chaque point, rappel de ce que l'ERP sait déjà (opposition active, certificat foncier, bornes UTM, chevauchement, comité villageois, bornage contradictoire). Ils aident l'auditeur et ne valident jamais un point à sa place |
+| Sorties | Impression (fiche à signer avec les 3 visas) et export CSV aux colonnes du modèle Excel de la checklist |
+
+Différence avec le classeur Excel : le verdict du classeur donne « GO » même si un point bloquant est « en cours de régularisation » ; l'ERP le traite comme « EN COURS ». Base de données : `supabase/foncier_audit_l8.sql` (mêmes règles côté serveur).
+
+**Import Excel du modèle MENKO V2 (lot L9)** — Foncier › 2.6 › 📥 Import Excel. Charge les feuilles MENKO_OPERATIONS, MENKO_LOTS et MENKO_WORKFLOW_DOSSIERS. Le fichier est d'abord analysé (rapport ligne par ligne, rien d'écrit) puis importé après confirmation ; ré-importer met à jour sans doublon (clés id_operation, id_lot_menko).
+
+- Opération → programme (lotissement) + parcelle mère urbaine + titre mère (si un n° de TF est donné). Lot → lot terrain. Suivi du dossier → fiche de suivi du titre portée par le lot.
+- **Un lot « Vendu » est importé réservé** : le statut « vendu » vient des versements du souscripteur. Le rapport liste ces ventes à rattacher (acquéreur, prix, taux) ; créez ensuite le souscripteur dans Clients en le rattachant au lot.
+- Les lots hors vente (part villageoise, équipement, litige) restent réservés et marqués hors vente. Un lot déjà rattaché à un souscripteur garde statut et prix.
+- Contrôles : identifiants uniques, opération et lot existants, listes de valeurs, dates, quotes-parts = 100 %, lots ≤ superficie de l'opération, UTM en Côte d'Ivoire, non commercialisable déclaré vendu, remise au client sans titre final. Option « importer les lignes valides ».
+
+**Modèles de documents MENKO (lot L10)** — Foncier › 2.6 › 📜 Protocoles de purge, 🏡 PV remise de lot, 🔑 PV remise d'ACD. Les trois modèles Word sont intégrés : préremplis depuis l'ERP, contrôlés, imprimables.
+
+| Document | Règles |
+|---|---|
+| Protocole de purge (PRT-PURGE) | Audit pré-acquisition **décidé GO** exigé (administrateur + motif pour passer outre). Tranches = 100 %, part villageoise obligatoire (clé de répartition, AUD-FIN-01). Signature subordonnée aux **5 annexes** ; elle met à jour l'opération (statut de négociation) et la parcelle (« Protocole signé »). Réitération notariée suivie (n° d'acte obligatoire). Signé : non modifiable |
+| PV de remise de lot (MOD-PV-LOT-01) | Solde acquitté exigé (administrateur + motif pour passer outre) ; souscripteur rattaché au lot ; attestation de solde reprise du souscripteur. La remise signée est portée par le lot |
+| PV de remise d'ACD (MOD-PV-ACD-02) | Au moins une pièce originale cochée avec sa référence officielle ; préremplissage depuis le suivi du titre (ACD, TF, notaire, géomètre). La remise signée alimente le lot et, au choix, le dossier de titre individuel (décharge définitive) |
+
+Les cases du constat de terrain (PV de remise de lot) restent à cocher à la main sur le site. Base de données : `supabase/foncier_documents_l10.sql` (après `foncier_audit_l8.sql`). À faire valider par un juriste : les textes des modèles sont ceux fournis, repris tels quels.
+
+## L11 — Parcours guidé, fiche 360°, notes de calcul
+
+- **Parcours foncier** (Vue d'ensemble) : 9 étapes par terre. Pastille verte fait, orange en cours, rouge bloqué, grise à faire. Survol = ce qui manque. « À faire maintenant » classe les blocages d'abord.
+- **Fiche 360°** : clic sur la référence d'une parcelle dans les listes 2.6 ou dans le parcours. Chaque bloc a un bouton « Ouvrir ».
+- **Note de calcul** : volet bleu replié en tête de chaque onglet ; « Note complète du module » l'imprime ; « Carte des interconnexions » liste les flux entre écrans et modules.
+- **Navigation 2.6** : boutons regroupés par étape ; le bandeau donne l'étape, son but, et les boutons précédent / suivant.
+
+- **Note explicative visible sous chaque onglet** : « À quoi sert cet écran » et « Pour commencer », suivie du volet replié « Note de calcul et mode d'emploi ».
+
+## L12 — Cohérence des données foncières
+
+Écran **Vue d'ensemble › 🩺 Cohérence des données**. Principe : le logiciel détecte, établit l'état et propose ; l'utilisateur décide. Le contrôle ne modifie jamais les données.
+
+**Ce que fait l'utilisateur sur chaque constat**
+
+| Action | Effet |
+|---|---|
+| Appliquer la proposition | Correction guidée (motif, droit requis, journal) ; constat « corrigé » |
+| Corriger autrement (fiche, lots, procédure) | Au contrôle suivant le constat passe à « disparu au contrôle » |
+| 💬 Observation | Commentaire conservé avec nom et date ; le constat reste ouvert |
+| 📌 Maintenir tel quel | Motif d'au moins 10 caractères ; respecté aux contrôles suivants (administrateur si critique) |
+| 🚫 Contester la détection | Motif d'au moins 10 caractères ; respecté aux contrôles suivants (administrateur si critique) |
+| Rouvrir | Remet le constat à traiter |
+
+Un constat « corrigé » qui réapparaît est rouvert automatiquement. Les décisions et l'historique restent consultables ; « État des incohérences » imprime le registre complet (statut, décision, observations).
+
+**Anomalies détectées**
+
+| Anomalie | Niveau | Proposition du logiciel |
+|---|---|---|
+| Superficie déclarée ≠ contour (≥ 5 % ; ≥ 25 % critique) | À corriger / critique | S'appuie sur la contenance du titre et la somme des lots : aligner la superficie, ou corriger les bornes, ou se reporter au plan du géomètre |
+| Doublon (contours recouverts à ≥ 90 %) | À corriger | Garder la fiche qui porte le plus d'éléments liés, archiver l'autre (réversible) |
+| Parcelle incluse dans une autre | À corriger | Archiver la fiche incluse si aucun lien |
+| Chevauchement partiel | Critique | Corriger les bornes de la fiche la moins fiable ; déroger seulement si le recouvrement est accepté |
+| Lot vendu sans souscripteur | Critique | Rattacher au souscripteur ou repasser « disponible » |
+| Terre rurale lotie sans protocole signé | Critique | Suspendre la vente jusqu'à la signature |
+| Opposition active sur terre vendue | Critique | Informer direction et juridique ; suspendre les remises |
+| Titre foncier / ACD sans titre saisi | À corriger | Saisir le titre ou corriger le statut |
+| Acquisition non comptabilisée | À corriger | Générer l'écriture |
+| Lots plus grands que la parcelle ; terre rurale sans ayant droit ; superficie ou contour absent | À corriger / à vérifier | Pistes indiquées sur la ligne |
+
+Le registre est synchronisé avec le cloud (table `pi_constats_coherence_fonciers`, script `supabase/foncier_coherence_l12.sql`).
+
+## L13 — Imprimer, modifier, supprimer
+
+Valable pour tous les écrans de **2.6 Droits & procédure foncière** (enquêtes, oppositions, bornages, villages, ayants droit, titres, propriétaires, charges, exploitations, contrats, audits, protocoles, PV).
+
+| Besoin | Comment | Règle |
+|---|---|---|
+| Imprimer une fiche | « 🖨 » sur la ligne | Parcelle, champs, échéancier / chaîne de propriété, historique des modifications, blocs de signature. Protocoles, PV et audits gardent leur gabarit |
+| Imprimer ou exporter la liste | « Imprimer la liste », « Excel (CSV) » | La liste complète de l'écran, en-tête daté |
+| Imprimer le parcours, la fiche 360° | « 🖨 » dans les écrans correspondants | |
+| Modifier | « ✏️ » | Chaque changement est tracé (champ, avant, après, utilisateur, date, motif) |
+| Modifier un enregistrement clos | « ✏️ » | Administrateur, motif de 10 caractères au moins. Clos = enquête clôturée, opposition traitée, bornage réalisé, charge levée, contrat résilié, exploitation terminée, propriétaire sorti |
+| Modifier un document signé | — | Impossible : imprimer ou ouvrir un nouveau document |
+| Supprimer | « 🗑 » | Administrateur, motif obligatoire |
+
+**Suppression refusée** si l'élément est : signé (protocole, PV) ; clôturé ou traité (enquête, opposition, bornage, charge levée) ; encaissé (contrat) ; décidé (audit) ; référencé (village avec ayants droit, protocoles ou enquêtes ; ayant droit couvert par un protocole signé ; dernier titre justifiant le statut ; propriétaire de la chaîne ; opposition en médiation). Le serveur applique les mêmes interdits (`supabase/foncier_suppression_l13.sql`). Les constats de cohérence ne se suppriment pas.
+
+**Trace d'une suppression** : copie de l'enregistrement dans l'historique de la parcelle et dans le journal, avec le nom, la date et le motif.
+
+## L14 — Le classeur Excel vient du logiciel
+
+Écran **2.6 › Import Excel**. Le classeur MENKO n'est plus seulement un fichier à fournir : le logiciel le produit.
+
+| Bouton | Contenu |
+|---|---|
+| ⬇ Modèle vierge (.xlsx) | Mêmes feuilles et colonnes que « Modele_Import_MENKO_ERP_Foncier_V2 » : MENKO_OPERATIONS, MENKO_LOTS, MENKO_WORKFLOW_DOSSIERS, REFERENTIEL_LISTES_MENKO ; listes déroulantes, volets figés, filtres |
+| ⬇ État foncier à jour (.xlsx) | Les mêmes feuilles remplies depuis la base, plus **SYNTHESE_ETAT** (portefeuille, parcours, cohérence) et **PARCELLES_FONCIER** (superficie, contour, étape, avancement, constats ouverts) |
+
+**D'où vient chaque colonne de l'état**
+
+| Feuille | Source dans la base |
+|---|---|
+| MENKO_OPERATIONS | Programmes, parcelle mère, titre mère, protocole de purge (statut, part villageoise), notaire |
+| MENKO_LOTS | Lots ; statut commercial calculé (hors vente, vendu, réservé, disponible) ; souscripteur actif (code, nom, prix) ; taux d'encaissement = versements sur prix ÷ montant total |
+| MENKO_WORKFLOW_DOSSIERS | Suivi du titre porté par le lot ; à défaut dossier foncier individuel |
+
+**Ré-import sans doublon.** Clé d'une opération : référence d'import, à défaut référence de la parcelle liée. Clé d'un lot : référence d'import, à défaut opération + îlot + numéro. L'état exporté se ré-importe donc avec « mise à jour » partout et aucune création ; un lot déjà rattaché à un souscripteur garde son statut et son prix. Les lots sans programme ne sont pas exportés (le nombre figure dans la synthèse).
+
+## Ce qui est nouveau, ce qui est ajusté
+
+Dans **Paramètres › Manuels & flux**, un panneau « Foncier — ce qui est nouveau, ce qui est ajusté » et des marques de couleur sur les diagrammes : 🟢 **NOUVEAU** (vert) = procédure ou diagramme créé ; 🟠 **AJUSTÉ** (orange) = procédure existante dont le comportement change ; sans marque = inchangé.
+
+**Procédures d'immatriculation.** Aucune nouvelle procédure d'immatriculation n'a été créée. L'immatriculation **urbaine** (ACD → titre foncier) est inchangée. L'immatriculation **rurale** (AFOR, 31 étapes) garde ses étapes et reçoit un contrôle foncier rural (🟠).
+
+| Marque | Procédure | Ce qui change | Lots |
+|---|---|---|---|
+| 🟢 NOUVEAU | Parcours foncier : les 9 étapes d'une terre | Suivi de chaque terre de l'identification à la remise | L11 |
+| 🟢 NOUVEAU | Audit pré-acquisition et protocole de purge | 19 points Go / No-Go, protocole, annexes, réitération | L8, L10 |
+| 🟢 NOUVEAU | Enquête, bornage et oppositions | Registres de la phase de publicité | L3 |
+| 🟢 NOUVEAU | Remise du lot et de l'ACD | PV de remise | L10 |
+| 🟢 NOUVEAU | Classeur Excel MENKO : export du logiciel et import | Modèle vierge, état à jour, ré-import sans doublon | L9, L14 |
+| 🟢 NOUVEAU | Contrôle de cohérence des données foncières | Constats, propositions, décisions de l'utilisateur | L12 |
+| 🟢 NOUVEAU | Imprimer, modifier, supprimer un enregistrement foncier | Moteur d'impression, historique, suppression contrôlée | L13 |
+| 🟠 AJUSTÉ | Immatriculation rurale (31 étapes) | Étapes inchangées ; contrôle foncier rural (enquête enregistrée, bornage contradictoire, opposition active suspend la certification) ; dérogation administrateur + motif | L3 |
+| 🟠 AJUSTÉ | Portefeuille foncier — acquisition | Régime obligatoire ; chevauchement refusé ; écriture d'acquisition SYSCOHADA si traitement comptable | L1, L2, L4 |
+| 🟠 AJUSTÉ | Portefeuille foncier — cession | Charge active = cession bloquée ; sortie de la parcelle au prorata ; contre-passation à la résiliation | L4, L5 |
+| 🟠 AJUSTÉ | Aménagement Foncier — opération d'acquisition | Sortie de « Négociation » : audit GO exigé | L8 |
+| 🟠 AJUSTÉ | Paramètres › Comptes par défaut | Comptes terrain (immobilisation, stock, achat, variation, contrepartie, valeur comptable des cessions), classes contrôlées | L4 |
+
+## L15 — Correctifs de la revue générale
+
+| Domaine | Correction |
+|---|---|
+| Serveur | Champs obligatoires (statut, type) sur les tables foncières ; protocole signé non déverrouillable ; retour en arrière interdit sur les états clos ; régime et contours préservés lors d'un enregistrement périmé ; cycle d'alertes qui ne s'arrête plus sur une donnée mal formée |
+| Bornage | Modifier la fiche conserve les signatures au doigt ; retirer un signataire est refusé |
+| Import / export | Un statut de parcelle avancé n'est jamais rétrogradé ; écriture refusée signalée ; clés d'import attribuées à l'export (ré-import sans doublon) ; code de lot sans « undefined » |
+| Cohérence | Analyse rapide (index par parcelle, boîtes englobantes) ; contrôles sérialisés ; décision « maintenu » rouverte si la gravité augmente |
+| Contrats | Échéancier recalculé tant qu'aucune redevance n'est encaissée |
+| Comptabilité | Produit de cession : compte 82x (immobilisation) ou 70x (stock), classe contrôlée ; deux comptes dédiés dans Paramètres › Comptes par défaut |
+| Parcours | Terre urbaine sans audit : purge « sans objet » (plus de faux blocage) |
+| Ergonomie | « Commencer ici : Parcours foncier » ; Tableau de bord inexistant retiré ; 2.5 avant 2.6 ; tableaux défilants sur mobile ; pastilles numérotées et lisibles ; statuts accentués ; états vides avec bouton ; suppression visible aux seuls administrateurs ; libellés « CSV », « Annuler le bornage » ; retour au Parcours après un module extérieur |
+| Sécurité des exports | CSV : cellules commençant par = + @ neutralisées |
+
 **Tableau des étapes de la procédure rurale** (31 étapes ; l'ERP ajoute « Création du dossier » au début et « Clôture » à la fin)
 
 **Rural — Phase 1 : recherche, délimitation et levé de la parcelle**
