@@ -356,6 +356,9 @@
     }
     .carte-etiquette{ background:var(--pp-charbon); color:#fff; border:none; border-radius:6px; padding:3px 8px; font-size:.68rem; font-weight:600; box-shadow:0 2px 6px rgba(0,0,0,.2); }
     .carte-etiquette::before{ border-top-color:var(--pp-charbon); }
+    .carte-vues{ display:inline-flex; gap:0; margin-bottom:10px; border:1px solid #cfdfed; border-radius:999px; overflow:hidden; background:#fff; }
+    .carte-vues button{ border:0; background:#fff; padding:8px 16px; font-size:.82rem; font-weight:600; color:#1e4663; cursor:pointer; }
+    .carte-vues button.on{ background:var(--pp-primary); color:#fff; }
   </style>
   <style id="theme-vitrine">
     /* ═══ Thème vitrine « Moderne dynamique » ═══
@@ -910,6 +913,12 @@
       </aside>
 
       <div class="carte-main">
+        <div class="carte-vues" role="group" aria-label="Mode d'affichage">
+          <button type="button" class="on" id="carte-vue-carte" onclick="carteVue('carte')">🗺️ Carte</button>
+          <button type="button" id="carte-vue-3d" onclick="carteVue('3d')">🧊 Plan 3D</button>
+        </div>
+        <div id="carte-3d" hidden></div>
+        <div id="carte-bloc-carte">
         <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
           <label style="display:flex;align-items:center;gap:6px;font-size:.78rem;color:#4b6a8b;cursor:pointer;">
             <input type="checkbox" id="carte-chk-etiquettes" onchange="toggleEtiquettesCarte(this.checked)">
@@ -935,6 +944,7 @@
         </div>
 
         <div id="carte-liste" style="margin-top:18px;"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -1610,7 +1620,46 @@
      identifié lors de la même revue. */
   var SB_TOKEN = null;
   try { SB_TOKEN = sessionStorage.getItem('pp_token') || null; } catch(e){}
+  /* [FIX — portail vide après 2 h] Le jeton d'un espace connecté dure 2 heures et signe TOUS les appels, y compris les
+     lectures publiques (programmes, lots, identité de l'entreprise). Une fois expiré, le serveur refusait donc tout :
+     le portail s'affichait vide, avec le nom par défaut, et le rechargement n'y changeait rien puisque le jeton restait
+     dans l'onglet. Un jeton expiré est désormais écarté avant chaque appel : les lectures publiques repartent avec la
+     clé publique, et l'espace connecté redemande simplement le code. */
+  /* [SÉCURITÉ] Un document HTML venu de la base (attestation, note de débours) n'est JAMAIS écrit dans l'origine du portail :
+     un script injecté y lirait sessionStorage['pp_token'] (jeton de 2 h) et le dossier de la victime. Il est rendu dans une
+     iframe sandbox SANS allow-same-origin (origine opaque : ni jeton, ni stockage, ni cookies, ni navigation du parent, ni
+     fenêtre fille). allow-scripts reste nécessaire au moteur de pagination du document ; allow-modals à l'impression.
+     L'impression se déclenche depuis l'intérieur (message) : le parent ne peut pas appeler print() sur une iframe d'origine opaque. */
+  function ouvrirDocSandbox(html, imprimer){
+    var w=window.open('','_blank','width=860,height=900'); if(!w) return false;
+    var d=w.document; d.open();
+    d.write('<!doctype html><html><head><meta charset="utf-8"><title>Document</title><style>html,body{margin:0;height:100%;background:#d1d5db;font-family:Arial,sans-serif}'
+      +'.bar{height:40px;box-sizing:border-box;padding:6px 10px;background:#0a2b3e;text-align:right}.bar button{padding:6px 14px;border:0;border-radius:6px;background:#fff;cursor:pointer;font-weight:600}'
+      +'iframe{display:block;border:0;width:100%;height:calc(100% - 40px);background:#fff}</style></head><body><div class="bar"><button type="button" id="pp-imp">🖨 Imprimer</button></div></body></html>');
+    d.close();
+    var f=d.createElement('iframe'); f.setAttribute('sandbox','allow-scripts allow-modals');
+    var ecoute='<script>window.addEventListener("message",function(e){if(e.data==="__print__"){try{window.print();}catch(x){}}});<\/script>';
+    var h=String(html||''), i=h.lastIndexOf('</body>');
+    f.srcdoc = i<0 ? h+ecoute : h.slice(0,i)+ecoute+h.slice(i);
+    d.body.appendChild(f);
+    var imp=function(){ try{ f.contentWindow.postMessage('__print__','*'); }catch(e){} };
+    d.getElementById('pp-imp').addEventListener('click', imp);
+    if(imprimer) f.addEventListener('load', function(){ setTimeout(imp, 700); });
+    return true;
+  }
+  function _jetonExpire(t){
+    try {
+      var b = String(t).split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+      var exp = JSON.parse(atob(b + '==='.slice((b.length + 3) % 4))).exp;
+      return !exp || (exp * 1000) < (Date.now() + 30000);
+    } catch(e){ return true; }
+  }
+  function _ecarterJetonExpire(){
+    if (SB_TOKEN && _jetonExpire(SB_TOKEN)) { SB_TOKEN = null; _effacerSessionPortail(); }
+  }
+  _ecarterJetonExpire();
   function _authHdr(json){
+    _ecarterJetonExpire();
     var h = { apikey: SB_KEY, Authorization: 'Bearer ' + (SB_TOKEN || SB_KEY) };
     if (json) h['Content-Type'] = 'application/json';
     return h;
@@ -1734,21 +1783,8 @@
         document.getElementById('partlot-dash').innerHTML='<div class="loader"><span class="spinner dark"></span> Reprise de votre session…</div>';
         await chargerPartLot();
       } else if (saved.espace === 'proprio_foncier') {
-        /* Pas de fonction chargerXxx dédiée pour cet espace : la logique de
-           recherche vit dans loginPropFoncier() elle-même — reproduite ici
-           à l'identique (un même propriétaire peut apparaître dans
-           plusieurs opérations, voir commentaire d'origine). */
-        var rows=await sb('pi_af_operations?select=id,data');
-        var ops=unwrap(rows||[]);
-        var mine=[], moi=null;
-        for(var i=0;i<ops.length;i++){
-          var props=ops[i].proprietaires||[];
-          for(var j=0;j<props.length;j++){
-            if(props[j].id===saved.id){ mine.push(ops[i]); if(!moi) moi=props[j]; break; }
-          }
-        }
-        if(!moi) throw new Error('expired');
-        PF.prop=moi; PF.ops=mine;
+        /* Vue serveur fc_vue_proprietaire() avec le jeton ; refusée s'il a expiré. */
+        await chargerPropFoncier();
         document.getElementById('propfonc-login').style.display='none';
         document.getElementById('propfonc-dash').style.display='block';
         rendrePropFoncier();
@@ -1770,7 +1806,7 @@
         await chargerCopropriete();
       }
     } catch(e) {
-      _effacerSessionPortail();
+      SB_TOKEN = null; _effacerSessionPortail();
     }
   }
   document.addEventListener('DOMContentLoaded', function(){ _restaurerSessionPortail(); });
@@ -1877,8 +1913,7 @@
   }
   function intOuvrirAttestation(ci,i){
     var d=(INT.dossiers||[])[parseInt(ci,10)], a=d&&(d.attestations||[])[parseInt(i,10)]; if(!a||!a.html) return;
-    var w=window.open('','_blank','width=860,height=900'); if(!w) return;
-    w.document.write(a.html); w.document.close();
+    if(!ouvrirDocSandbox(a.html,false)) return;
     try{ logConnexion('[NOTAIRE] '+(INT.nom||INT.id), true, 'Consultation attestation '+(a.numero||'')+' — '+(d.souscripteur||'')); }catch(e){}
     setTimeout(function(){ try{ w.print(); }catch(e){} }, 500);
   }
@@ -2137,8 +2172,24 @@
 
   async function sb(path){
     var r=await fetch(SB_URL+'/rest/v1/'+path,{ headers:_authHdr() });
+    /* Jeton refusé par le serveur (expiré, révoqué) : on l'écarte et on rejoue une fois avec la clé publique. */
+    if(r.status===401 && SB_TOKEN){ SB_TOKEN=null; _effacerSessionPortail(); r=await fetch(SB_URL+'/rest/v1/'+path,{ headers:_authHdr() }); }
     if(!r.ok) throw new Error('HTTP '+r.status);
     return await r.json();
+  }
+
+  /* Lecture complète d'une vue, page par page. Le serveur plafonne le nombre de lignes par réponse (souvent 1 000) :
+     un simple « limit=2000 » renvoyait donc au plus ce plafond, et des lots manquaient sur la carte.
+     On avance du nombre de lignes réellement reçues jusqu'à une page vide, quel que soit ce plafond ;
+     « order » garantit un découpage stable d'une page à l'autre. Garde-fou : 50 pages. */
+  async function sbTout(path, ordre){
+    var tout=[], sep=path.indexOf('?')===-1?'?':'&', off=0;
+    for(var i=0;i<50;i++){
+      var page=await sb(path+sep+'order='+(ordre||'id')+'&limit=1000&offset='+off);
+      if(!Array.isArray(page)||!page.length) break;
+      tout=tout.concat(page); off+=page.length;
+    }
+    return tout;
   }
 
   async function sha256Hex(str){
@@ -2354,8 +2405,7 @@
   }
   function dbOuvrir(i){
     var n=S.debours&&S.debours[parseInt(i,10)]; if(!n||!n.html) return;
-    var w=window.open('','_blank','width=860,height=900'); if(!w) return;
-    w.document.write(n.html); w.document.close(); setTimeout(function(){ try{ w.print(); }catch(e){} }, 500);
+    ouvrirDocSandbox(n.html,true);
   }
   /* Frise des démarches : étapes publiées au souscripteur, groupées par phase. Lecture seule. */
   var FRISE_ST={ termine:['Terminé','ok'], en_cours:['En cours','cours'], attente_intervenant:['En attente','att'], attente_document:['En attente','att'], attente_administration:['Chez l\'administration','att'], attente_decision:['En attente de décision','att'], bloque:['À débloquer','att'], rejete:['Rejeté','ko'], a_venir:['À venir',''], a_preparer:['À venir','']};
@@ -2444,6 +2494,7 @@
       +'<button onclick="sSub(this,\'ech\')">Échéancier</button>'
       +'<button onclick="sSub(this,\'ver\')">Versements</button>'
       +'<button onclick="sSub(this,\'tra\')">Travaux</button>'
+      +((c.lot_id||(c.lot_ids&&c.lot_ids.length))?'<button onclick="sSub(this,\'plan\');planOuvrir()">🗺️ Plan 3D</button><button onclick="sSub(this,\'ens\');ensembleOuvrir()">🧭 Plan d\'ensemble</button>':'')
       +'<button onclick="sSub(this,\'rec\')">🔑 Réception</button>'
       +(S.suivi?'<button onclick="sSub(this,\'tit\')">📜 Suivi du titre</button>':'')
       +'<button onclick="sSub(this,\'doc\')">Documents</button>'
@@ -2456,6 +2507,7 @@
     html+='<div class="sub" id="s-ech"><div class="card"><strong>📅 Échéancier</strong><div style="overflow-x:auto;"><table><thead><tr><th>N°</th><th>Échéance</th><th>Montant</th><th>Statut</th></tr></thead><tbody>'+echeancier()+'</tbody></table></div><div style="font-size:.72rem; color:#4b6a8b; margin-top:8px;">Mensualité = (Prix − Apport) ÷ Durée. Frais exclus.</div></div></div>';
     html+='<div class="sub" id="s-ver"><div class="card"><strong>💳 Historique des versements</strong><div style="overflow-x:auto;"><table><thead><tr><th>Date</th><th>Type</th><th>Concerne</th><th>Montant</th><th>Mode</th></tr></thead><tbody>'+tableVers(vs)+'</tbody></table></div></div></div>';
     html+='<div class="sub" id="s-tra">'+blocTravaux()+'</div>';
+    html+='<div class="sub" id="s-plan"></div><div class="sub" id="s-ens"></div>';
     html+='<div class="sub" id="s-rec">'+blocReception()+'</div>';
     if(S.suivi) html+='<div class="sub" id="s-tit">'+blocSuiviTitre()+blocPiecesTitre()+blocDeboursTitre()+'</div>';
     html+='<div class="sub" id="s-doc">'+sPrixModifs()+sAttSoldeSuivi()+'<div class="card"><strong>📁 Mes documents</strong><div style="display:flex; flex-direction:column; gap:12px; margin-top:12px; max-width:340px;"><button class="highlight-btn" style="background:#0077b6;" onclick="docEcheancier()">📅 Échéancier personnalisé</button><button class="highlight-btn" style="background:#0077b6;" onclick="docAttestation()">📑 Attestation de versements</button>'+sAttSoldeBtn()+'</div></div></div>';
@@ -2512,6 +2564,82 @@
   async function sousSubmitObs(){ if(!S.dossier)return; S.dossier.visite=S.dossier.visite||{}; S.dossier.visite.observations_souscripteur=document.getElementById('sous-obs').value; await sousSaveDossier(); alert('Vos observations ont été transmises au promoteur.'); rendreSouscripteur(); _reSelectRec(); }
   async function sousValiderReserve(i){ if(!S.dossier||!S.dossier.reserves||!S.dossier.reserves[i])return; var r=S.dossier.reserves[i]; r.statut='levee_validee'; r.sous_valide=true; r.sous_valide_date=new Date().toISOString().slice(0,10); await sousSaveDossier(); rendreSouscripteur(); _reSelectRec(); }
 
+  /* Plan 3D du lotissement : la bibliothèque 3D (hébergée avec le portail, aucun service tiers) et le module ne sont chargés
+     qu'à l'ouverture de l'onglet. Le serveur (fc_vue_plan_lotissement) ne renvoie des autres lots que leur forme et un statut
+     « libre / attribué » ; le détail financier affiché est celui du souscripteur connecté. */
+  function _planScript(src, global){
+    return new Promise(function(ok,ko){
+      if(window[global]) return ok();
+      var el=document.createElement('script'); el.src=src; el.onload=ok; el.onerror=function(){ ko(new Error('script')); }; document.head.appendChild(el);
+    });
+  }
+  async function planOuvrir(){
+    var box=document.getElementById('s-plan'); if(!box||box.getAttribute('data-ok')==='1'||!S.client) return;
+    box.setAttribute('data-ok','1');
+    box.innerHTML='<div class="loader"><span class="spinner dark"></span> Chargement du plan…</div>';
+    try{
+      var r=await fetch(SB_URL+'/rest/v1/rpc/fc_vue_plan_lotissement',{ method:'POST', headers:_authHdr(true), body:'{}' });
+      if(r.status===401||r.status===403) throw new Error('session');
+      if(!r.ok) throw new Error('http');
+      var v=await r.json();
+      await _planScript('/vendor/three.r128.min.js','THREE');
+      await _planScript('/portail-plan3d.js','PortailPlan3D');
+      var vs=sVers(), total=parseFloat(S.client.montant_total)||0;
+      var verse=vs.filter(surPrix).reduce(function(a,x){return a+(parseFloat(x.montant)||0);},0);
+      window.PortailPlan3D.monter(box,{ plans:(v&&Array.isArray(v.plans))?v.plans:[], paiement:{ total:total, verse:verse, reste:Math.max(0,total-verse), pct:total>0?Math.min(100,verse/total*100):0 } });
+    }catch(e){
+      box.setAttribute('data-ok','0');
+      box.innerHTML='<div class="card"><strong>🗺️ Plan 3D</strong><p style="font-size:.85rem;color:#4b6a8b;margin:8px 0;">'+(e&&e.message==='session'?'Session expirée : reconnectez-vous.':'Le plan n\'a pas pu être chargé pour le moment.')+'</p><button class="highlight-btn" onclick="planOuvrir()">Réessayer</button></div>';
+    }
+  }
+  /* Plan d'ensemble (plan directeur) du programme : seulement ce que la direction a PUBLIÉ (copie figée), pour les programmes de mes lots.
+     Fonctions serveur fc_vue_plan_ensemble (liste) et fc_vue_plan_ensemble_image (une image, re-contrôlée contre mes programmes).
+     Le statut juridique et sa mention sont toujours affichés ; les phases sont toujours « prévisionnelles, sans engagement ». */
+  var ENS_MENTIONS={
+    projet:"Projet d'aménagement de ZAHARA. Document indicatif, non approuvé par l'administration, susceptible d'évoluer. Il ne constitue ni un engagement contractuel ni une garantie de réalisation.",
+    depose:"Plan déposé auprès de l'urbanisme, en cours d'instruction : il peut être modifié ou refusé. Document indicatif, sans valeur contractuelle.",
+    approuve:"Plan approuvé par l'acte indiqué ci-dessous. Seul l'acte officiel fait foi."
+  };
+  var ENS_STATUTS={ projet:'Projet ZAHARA — indicatif, non approuvé', depose:"Déposé à l'urbanisme — en instruction", approuve:'Approuvé par arrêté' };
+  function ensBloc(pl){
+    var st=ENS_MENTIONS[pl.statut_plan]?pl.statut_plan:'projet', ph=Array.isArray(pl.phases)?pl.phases:[];
+    var h='<div class="card" data-plan="'+esc(pl.id)+'"><strong>🧭 '+esc(pl.titre||'')+'</strong> <span style="font-size:.78rem;color:#4b6a8b;">v'+esc(pl.version||'')+' · '+esc(pl.date_plan||'')+(pl.programme?' · '+esc(pl.programme):'')+'</span>'
+      +'<div style="margin:10px 0;padding:10px 12px;border-radius:8px;font-size:.82rem;background:'+(st==='approuve'?'#ecfdf5':'#fff7ed')+';border:1px solid '+(st==='approuve'?'#a7f3d0':'#fed7aa')+';"><strong>'+esc(ENS_STATUTS[st])+'</strong><br>'+esc(ENS_MENTIONS[st])+(st==='approuve'&&pl.reference_acte?'<br>Acte : '+esc(pl.reference_acte):'')+'</div>';
+    if(pl.a_image) h+='<div class="ens-img" style="margin:8px 0;"><button class="highlight-btn" style="width:auto;" onclick="ensImage(\''+esc(pl.id)+'\',this)">🖼️ Voir le plan</button></div>';
+    if(ph.length){
+      h+='<div style="margin-top:12px;"><strong style="font-size:.88rem;">Phases prévisionnelles</strong><div style="font-size:.74rem;color:#4b6a8b;margin:2px 0 6px;">Calendrier indicatif, sans engagement de date.</div>'
+        +'<ol style="margin:0 0 0 18px;padding:0;font-size:.84rem;line-height:1.6;">'+ph.map(function(x){ return '<li><strong>'+esc(x.nom||'')+'</strong>'+(x.periode?' — '+esc(x.periode):'')+(x.description?'<br><span style="font-size:.78rem;color:#4b6a8b;">'+esc(x.description)+'</span>':'')+'</li>'; }).join('')+'</ol></div>';
+    }
+    return h+'</div>';
+  }
+  async function ensembleOuvrir(){
+    var box=document.getElementById('s-ens'); if(!box||box.getAttribute('data-ok')==='1'||!S.client) return;
+    box.setAttribute('data-ok','1');
+    box.innerHTML='<div class="loader"><span class="spinner dark"></span> Chargement du plan d\'ensemble…</div>';
+    try{
+      var r=await fetch(SB_URL+'/rest/v1/rpc/fc_vue_plan_ensemble',{ method:'POST', headers:_authHdr(true), body:'{}' });
+      if(r.status===401||r.status===403) throw new Error('session');
+      if(!r.ok) throw new Error('http');
+      var v=await r.json(), L=(v&&Array.isArray(v.plans))?v.plans:[];
+      box.innerHTML=L.length?L.map(ensBloc).join(''):'<div class="card"><strong>🧭 Plan d\'ensemble</strong><p style="font-size:.85rem;color:#4b6a8b;margin:8px 0;">Aucun plan d\'ensemble n\'est publié pour votre programme pour le moment.</p></div>';
+    }catch(e){
+      box.setAttribute('data-ok','0');
+      box.innerHTML='<div class="card"><strong>🧭 Plan d\'ensemble</strong><p style="font-size:.85rem;color:#4b6a8b;margin:8px 0;">'+(e&&e.message==='session'?'Session expirée : reconnectez-vous.':'Le plan d\'ensemble n\'a pas pu être chargé pour le moment.')+'</p><button class="highlight-btn" style="width:auto;" onclick="ensembleOuvrir()">Réessayer</button></div>';
+    }
+  }
+  async function ensImage(id,btn){
+    var zone=btn&&btn.parentNode; if(!zone) return; btn.disabled=true; btn.textContent='Chargement…';
+    try{
+      var r=await fetch(SB_URL+'/rest/v1/rpc/fc_vue_plan_ensemble_image',{ method:'POST', headers:_authHdr(true), body:JSON.stringify({ p_plan_id:id }) });
+      if(!r.ok) throw new Error('http');
+      var v=await r.json(), src=v&&v.image;
+      /* Seules les images raster sont affichées : jamais de SVG, de HTML ni de script. */
+      if(typeof src!=='string'||!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(src)) throw new Error('image');
+      var img=document.createElement('img'); img.alt='Plan d\'ensemble du programme'; img.src=src; img.style.cssText='max-width:100%;border-radius:8px;border:1px solid #d6e2f0;cursor:zoom-in;'; img.onclick=function(){ img.style.maxWidth=img.style.maxWidth==='none'?'100%':'none'; };
+      zone.innerHTML=''; zone.appendChild(img);
+    }catch(e){ btn.disabled=false; btn.textContent='🖼️ Voir le plan'; alert('Le plan n\'a pas pu être chargé pour le moment.'); }
+  }
+  window.ensembleOuvrir=ensembleOuvrir; window.ensImage=ensImage;
   function kpiBox(l,v,st){ return '<div class="kpi"><div class="l">'+l+'</div><div class="v" style="'+(st||'')+'">'+v+'</div></div>'; }
   function sSub(btn,key){
     document.querySelectorAll('#sous-dash .subnav button').forEach(function(b){ b.classList.remove('on'); });
@@ -2567,7 +2695,12 @@
         else photosGenerales.push(p);
       });
     });
-    (MEDIAS||[]).filter(function(m){ return m.type==='photo' && m.categorie==='chantier'; }).forEach(function(m){ photosGenerales.push({ data:m.data, legende:m.titre }); });
+    (MEDIAS||[]).filter(function(m){ return m.type==='photo' && m.categorie==='chantier'; }).forEach(function(m){ photosGenerales.push({ data:m.data, url:m.url, legende:m.titre }); });
+    /* Les photos publiées depuis l'ERP sont désormais au Storage (url seule, plus de
+       base64) : sans url ici, la vignette s'affichait cassée. Une photo sans source
+       exploitable est écartée plutôt qu'affichée vide. */
+    var aSource=function(p){ return !!(p && (p.data||p.url)); };
+    photosMaison=photosMaison.filter(aSource); photosGenerales=photosGenerales.filter(aSource);
     var vignette=function(p){ var src=p.data||p.url||''; return '<div class="photo-item"><img src="'+esc(src)+'" loading="lazy" alt="Photo">'+(p.legende?'<div class="photo-cap">'+esc(p.legende)+'</div>':'')+'</div>'; };
     var blocMaison = photosMaison.length
       ? '<div class="card"><strong>🏠 Photos de votre maison</strong><div class="photo-grid">'+photosMaison.map(vignette).join('')+'</div></div>'
@@ -2644,8 +2777,7 @@
   function docAttSolde(kind){
     var a=_attPubliee(kind==='finale'?'attestation_solde_finale':'attestation_solde');
     if(!a) return;
-    var w=window.open('','_blank','width=860,height=900'); if(!w) return;
-    w.document.write(a.html); w.document.close(); setTimeout(function(){ try{ w.print(); }catch(e){} }, 500);
+    ouvrirDocSandbox(a.html,true);
   }
   function docAttestation(){
     var c=S.client, vs=sVers();
@@ -2839,8 +2971,7 @@
   }
   function fonOuvrirAttestation(){
     var a=F.cession&&F.cession.attestation_solde; if(!a||a.statut!=='valide'||!a.publie_portail||!a.html) return;
-    var w=window.open('','_blank','width=860,height=900'); if(!w) return;
-    w.document.write(a.html); w.document.close(); setTimeout(function(){ try{ w.print(); }catch(e){} }, 500);
+    ouvrirDocSandbox(a.html,true);
   }
   /* Documents remis : seules les lignes marquées « visible portail » sont affichées (état et date) ; jamais de fichier ni de note interne. */
   var FON_DOCS_LIB={ contrat:'Contrat de cession / promesse / acte de vente', recus:'Reçus de versement', plan_lot:'Plan de situation / plan du lot', pv_remise:'PV de remise du terrain (bornage)', titre_mere:'Copie du titre mère (ACD / titre foncier)', arrete_lotissement:'Arrêté d\'approbation du lotissement', non_gage:'Certificat de non-gage / état foncier', acte_notarie:'Acte de vente notarié', titre_individuel:'Titre foncier individuel' };
@@ -4957,9 +5088,9 @@
     BIENS.charge=true;
     try{
       var r=await Promise.all([
-        sb('pi_lots_public?select=*&limit=2000').catch(function(){return [];}),
-        sb('pi_parcelles_public?select=*&limit=1000').catch(function(){return [];}),
-        sb('pi_biens_louer_public?select=*&limit=1000').catch(function(){return [];}),
+        sbTout('pi_lots_public?select=*').catch(function(){return [];}),
+        sbTout('pi_parcelles_public?select=*').catch(function(){return [];}),
+        sbTout('pi_biens_louer_public?select=*').catch(function(){return [];}),
         /* Programmes et opérations depuis les vues publiques. Les programmes
            venaient d'un champ texte ressaisi à la main dans le paramétrage :
            il ignorait la table programmes et se périmait dès la première
@@ -5453,6 +5584,49 @@
     CARTE.charge=true;
     majCarte();
   }
+
+  /* Plan 3D public (sans connexion) : mêmes lots que la carte (vues publiques), un plan par programme ayant des lots tracés.
+     Ne montre rien de plus que les fiches de la carte : numéro, superficie, prix, statut. La 3D et le module ne se chargent
+     qu'à la première ouverture. */
+  var CARTE3D = { monte:false, ctrl:null };
+  function carteVue(v){
+    var troisD=(v==='3d');
+    document.getElementById('carte-vue-carte').classList.toggle('on',!troisD);
+    document.getElementById('carte-vue-3d').classList.toggle('on',troisD);
+    document.getElementById('carte-3d').hidden=!troisD;
+    document.getElementById('carte-bloc-carte').hidden=troisD;
+    if(troisD) carte3dOuvrir();
+    else if(CARTE.map) setTimeout(function(){ CARTE.map.invalidateSize(); },60);
+  }
+  function _plansPublics(){
+    var noms={}; (BIENS.programmes||[]).forEach(function(g){ if(g&&g.id) noms[g.id]=g.nom||g.libelle||''; });
+    var parProg={};
+    (BIENS.lots||[]).forEach(function(l){
+      var poly=_mapContour(l.geo_polygon); if(!poly) return;
+      var st=_mapStatutLot(l.statut).cle, k=l.programme_id||'_';
+      (parProg[k]=parProg[k]||[]).push({ id:l.id, numero:l.numero||l.id, ilot:l.ilot||'', surface:_mapNum(l.superficie)||0, prix:_mapNum(l.prix)||0,
+        statut: st==='dispo'?'libre':(st==='reserve'?'reserve':'vendu'), poly:poly.map(function(q){ return [q[0],q[1]]; }) });
+    });
+    return Object.keys(parProg).filter(function(k){ return parProg[k].length>=3; }).map(function(k){
+      var lots=parProg[k], total=lots.length;
+      return { parcelle_id:'', parcelle:'', programme:noms[k]||(k==='_'?'Autres lots':'Programme'), total:total, tronque:total>1800, lots:lots.slice(0,1800) };
+    }).sort(function(a,b){ return b.total-a.total; });
+  }
+  async function carte3dOuvrir(){
+    var box=document.getElementById('carte-3d'); if(!box||CARTE3D.monte) return;
+    CARTE3D.monte=true;
+    box.innerHTML='<div class="loader"><span class="spinner dark"></span> Chargement du plan 3D…</div>';
+    try{
+      await chargerBiens();
+      await _planScript('/vendor/three.r128.min.js','THREE');
+      await _planScript('/portail-plan3d.js','PortailPlan3D');
+      CARTE3D.ctrl=window.PortailPlan3D.monter(box,{ mode:'public', plans:_plansPublics() });
+    }catch(e){
+      CARTE3D.monte=false;
+      box.innerHTML='<div class="card"><strong>🧊 Plan 3D</strong><p style="font-size:.85rem;color:#4b6a8b;margin:8px 0;">Le plan 3D n\'a pas pu être chargé pour le moment.</p><button class="highlight-btn" onclick="carte3dOuvrir()">Réessayer</button></div>';
+    }
+  }
+  window.carteVue=carteVue; window.carte3dOuvrir=carte3dOuvrir;
 
   /* Bascule du fond de carte (rues / satellite) depuis les boutons du panneau. */
   function changerFondCarte(btn, cle){
@@ -6063,6 +6237,7 @@
      gestion, pour qu'un propriétaire ne lise jamais un pourcentage différent
      de celui affiché en interne. */
   function pfVrdAvancement(op){
+    if(typeof op.avancement==='number') return op.avancement;   /* calculé par le serveur (budgets non transmis) */
     var postes = op.postes_vrd || [];
     var bud = 0, i;
     for(i=0;i<postes.length;i++) bud += (parseFloat(postes[i].budget)||0);
@@ -6075,6 +6250,16 @@
     return Math.round(w/bud);
   }
 
+  /* Vue serveur du propriétaire connecté (fc_vue_proprietaire, SECURITY DEFINER) : sans paramètre, identité lue dans le jeton.
+     Échec (jeton expiré, fonction absente, réseau) : on n'ouvre jamais un repli sur la lecture directe des tables. */
+  async function chargerPropFoncier(){
+    var r=await fetch(SB_URL+'/rest/v1/rpc/fc_vue_proprietaire',{ method:'POST', headers:_authHdr(true), body:'{}' });
+    if(r.status===401||r.status===403) throw new Error('expired');
+    if(!r.ok) throw new Error('service');
+    var v=await r.json();
+    if(!v||!v.moi||!v.moi.id||!Array.isArray(v.sites)) throw new Error('auth');
+    PF.prop=v.moi; PF.ops=v.sites; return v;
+  }
   async function loginPropFoncier(){
     var ident=(document.getElementById('pfLogin').value||'').trim();
     var code=(document.getElementById('pfCode').value||'').trim();
@@ -6090,28 +6275,19 @@
          l'opération : un même propriétaire pouvant figurer dans plusieurs
          opérations, c'est le couple qui identifie ses apports. */
       var lg=await portalLogin('proprio_foncier', ident, code);
-      var rows=await sb('pi_af_operations?select=id,data');
-      var ops=unwrap(rows||[]);
-      /* Filtrage local : on ne s'en remet pas à la seule policy serveur pour
-         décider quelles opérations concernent ce propriétaire. */
-      var mine=[], moi=null;
-      for(var i=0;i<ops.length;i++){
-        var props=ops[i].proprietaires||[];
-        for(var j=0;j<props.length;j++){
-          if(props[j].id===lg.prop_id || (lg.id && props[j].id===lg.id)){
-            mine.push(ops[i]); if(!moi) moi=props[j]; break;
-          }
-        }
-      }
+      /* Les données viennent de la fonction serveur fc_vue_proprietaire() : identité lue dans le jeton, aucune autre
+         fiche, aucune empreinte de code, aucun budget. Le portail ne charge plus la table des opérations. */
+      await chargerPropFoncier();
+      var moi=PF.prop;
       if(!moi) throw new Error('auth');
       delete att[bfKey]; localStorage.setItem('pf_bf',JSON.stringify(att));
-      PF.prop=moi; PF.ops=mine;
       _persisterEspacePortail('proprio_foncier', moi.id);
       document.getElementById('propfonc-login').style.display='none';
       document.getElementById('propfonc-dash').style.display='block';
       logConnexion('[PROP-TERRIEN] '+ident, true, 'Portail propriétaire terrien — '+(moi.nom||''));
       rendrePropFoncier();
     }catch(e){
+      if(e && e.message==='service'){ SB_TOKEN=null; try{ sessionStorage.removeItem('pp_token'); }catch(x){} btn.disabled=false; btn.innerHTML='Se connecter'; setErr('pfError','Service momentanément indisponible. Réessayez dans quelques minutes.'); return; }
       att[bfKey]=(att[bfKey]||0)+1; localStorage.setItem('pf_bf',JSON.stringify(att));
       var reste=5-(att[bfKey]||0);
       logConnexion('[PROP-TERRIEN] '+ident, false, 'Code incorrect');
@@ -6141,7 +6317,7 @@
     var lotsProp=0, lotsConnus=false;
     for(i=0;i<ops.length;i++){
       var nb=parseInt(ops[i].nb_lots,10)||0;
-      var cle=(ops[i].cle&&parseFloat(ops[i].cle.prop))||0;
+      var cle=(typeof ops[i].cle_prop==='number'?ops[i].cle_prop:(ops[i].cle&&parseFloat(ops[i].cle.prop)))||0;
       if(nb>0&&cle>0){ lotsProp += Math.floor(nb*cle/100); lotsConnus=true; }
     }
 
@@ -6196,7 +6372,7 @@
         +'</div>';
 
       /* Travaux d'aménagement, poste par poste */
-      var postes=o.postes_vrd||[];
+      var postes=o.postes||o.postes_vrd||[];
       if(postes.length){
         h+='<div style="margin-top:14px;"><div style="font-weight:700;font-size:.82rem;margin-bottom:6px;">🚧 Travaux d\'aménagement — '+av+' %</div>';
         for(var v=0;v<postes.length;v++){
@@ -6835,7 +7011,19 @@
      (proxy géographique courant, RGPD-friendly). session_id aléatoire,
      jamais lié à un compte même après connexion souscripteur/apporteur.
   ══════════════════════════════════════════════════════════════════ */
-  var ANALYTICS = { sessionId: null, debut: null, ongletsVus: {} };
+  var ANALYTICS = { sessionId: null, debut: null, ongletsVus: {}, actif: 0, depuis: null, dernierEnvoi: -1 };
+
+  /* Exclusions : robots et aperçus de lien (WhatsApp, Facebook, moteurs…), automates (webdriver) et visites de test de l'équipe.
+     Test : ouvrir le portail avec ?nostats=1 (mémorisé dans ce navigateur) ; ?nostats=0 réactive la mesure. */
+  function _anaExclu(){
+    try{
+      if(/[?&]nostats=1(&|$)/.test(location.search)) localStorage.setItem('pp_no_stats','1');
+      if(/[?&]nostats=0(&|$)/.test(location.search)) localStorage.removeItem('pp_no_stats');
+      if(localStorage.getItem('pp_no_stats')==='1') return true;
+    }catch(e){}
+    if(navigator.webdriver) return true;
+    return /bot|crawl|spider|slurp|facebookexternalhit|facebot|whatsapp|telegram|preview|headless|lighthouse|pingdom|uptime|monitor|curl|python-requests/i.test(navigator.userAgent||'');
+  }
 
   function _anaUid(){ return 'sess_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10); }
   function _anaAppareil(){
@@ -6866,22 +7054,46 @@
     } catch(e){ /* jamais bloquant pour le visiteur */ }
   }
   function _anaDemarrer(){
+    if(_anaExclu()) return;
     ANALYTICS.sessionId = _anaUid();
     ANALYTICS.debut = Date.now();
+    ANALYTICS.depuis = (document.visibilityState === 'hidden') ? null : ANALYTICS.debut;
+    var sid = ANALYTICS.sessionId;
     _anaEnvoyer({
-      session_id: ANALYTICS.sessionId, event_type:'session_start',
+      session_id: sid, event_type:'session_start',
       timezone: _anaTimezone(), langue: navigator.language || '',
       appareil: _anaAppareil(), referrer_domaine: _anaReferrerDomaine()
-    });
+    }).then(function(){ _anaLocaliser(sid); });
+  }
+  /* Pays et ville : déduits côté serveur de l'adresse IP, qui n'est jamais stockée.
+     Désactivé si le navigateur envoie « Ne pas me suivre » ou Global Privacy Control. */
+  function _anaLocaliser(sid){
+    try {
+      if (navigator.doNotTrack === '1' || window.doNotTrack === '1' || navigator.globalPrivacyControl) return;
+      fetch(SB_URL+'/functions/v1/portail-geo', {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json', apikey:SB_KEY, Authorization:'Bearer '+SB_KEY },
+        body: JSON.stringify({ session_id: sid })
+      }).catch(function(){});
+    } catch(e){}
   }
   function _anaOngletVu(nom){
     if (!nom || ANALYTICS.ongletsVus[nom]) return; /* un seul événement par onglet et par visite */
     ANALYTICS.ongletsVus[nom] = true;
     _anaEnvoyer({ session_id: ANALYTICS.sessionId, event_type:'tab_view', onglet: nom });
   }
+  /* Durée = temps ACTIF (page visible), pas le temps écoulé depuis l'ouverture : un onglet resté ouvert en arrière-plan ne
+     gonfle plus la mesure. Plafonnée à 4 h. La fin est (ré)envoyée quand la page passe en arrière-plan ou se ferme, mais
+     jamais deux fois avec la même valeur ; l'écran de statistiques retient la plus grande valeur par session. */
+  function _anaActif(){
+    var t = ANALYTICS.actif + (ANALYTICS.depuis ? Date.now() - ANALYTICS.depuis : 0);
+    return Math.max(0, Math.min(t, 4 * 3600 * 1000));
+  }
   function _anaTerminer(){
     if (!ANALYTICS.sessionId) return;
-    var duree = Date.now() - ANALYTICS.debut;
+    var duree = _anaActif();
+    if (Math.round(duree / 1000) === ANALYTICS.dernierEnvoi) return;   /* pagehide + beforeunload : une seule fois */
+    ANALYTICS.dernierEnvoi = Math.round(duree / 1000);
     /* fetch keepalive : contrairement à sendBeacon, permet les headers complets
        (apikey + Authorization requis par PostgREST) tout en survivant à la
        fermeture de l'onglet — supporté par tous les navigateurs modernes. */
@@ -6893,7 +7105,15 @@
       });
     } catch(e){}
   }
+  function _anaVisibilite(){
+    if (!ANALYTICS.sessionId) return;
+    if (document.visibilityState === 'hidden') {
+      if (ANALYTICS.depuis) { ANALYTICS.actif += Date.now() - ANALYTICS.depuis; ANALYTICS.depuis = null; }
+      _anaTerminer();
+    } else if (!ANALYTICS.depuis) { ANALYTICS.depuis = Date.now(); }
+  }
   document.addEventListener('DOMContentLoaded', _anaDemarrer);
+  document.addEventListener('visibilitychange', _anaVisibilite);
   window.addEventListener('pagehide', _anaTerminer);
   window.addEventListener('beforeunload', _anaTerminer);
   /* Onglet vu : se raccroche au sélecteur d'onglets déjà en place plus haut */

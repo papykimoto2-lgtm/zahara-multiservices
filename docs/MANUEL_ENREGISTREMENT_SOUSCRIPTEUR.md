@@ -127,6 +127,8 @@ L'ERP calcule la mensualité à partir du montant total, de l'apport et de la du
 
 **Statut du lot** : réservé jusqu'au **seuil d'immobilisation**, vendu au-delà. Le seuil est un paramètre (70 % du montant total par défaut). Au passage à « vendu », la vente du lot est comptabilisée, lot par lot.
 
+**Avertissements à la création** : avant d'enregistrer un **nouveau** souscripteur, l'ERP signale (sans bloquer) : un téléphone déjà utilisé par une autre fiche, un souscripteur de même nom, l'absence de lot, un lot sans prix, un montant total nul. Lire la liste puis choisir *Enregistrer quand même* ou revenir à la fiche. Un téléphone partagé peut être légitime (famille, agence). Un **nom identique est normal** lorsqu'un même client prend plusieurs appartements (une souscription par logement, chacune avec son lot et son échéancier) : dans ce cas créer une nouvelle souscription ; sinon, vérifier qu'il ne s'agit pas d'un doublon. Les anomalies existantes se retrouvent dans Commercialisation › **🔎 Contrôles Ventes** (PRO-PRG).
+
 ### SOU-09 — Imprimer les documents de souscription
 
 Après la création, la fenêtre des documents propose :
@@ -187,6 +189,7 @@ Le souscripteur y suit ses paiements, ses documents et ses échéances.
 4. Un souscripteur **résilié** reste résilié, même si on modifie un champ.
 5. Si la fiche a été modifiée ailleurs entre-temps, un message de conflit l'indique : recharger avant de modifier.
 6. Retirer un lot de la liste le **libère** (retour à « disponible »).
+7. **Changer le commercial ou l'apporteur** : à l'enregistrement, l'ERP propose de **réaffecter** au nouveau bénéficiaire les commissions **non payées** encore au nom de l'ancien (nombre et total affichés). **OK** réaffecte ; **Annuler** les laisse à l'ancien, à choisir quand il a réellement apporté la vente. Les commissions payées ou annulées ne sont jamais touchées.
 
 Chaque modification est journalisée avec l'avant et l'après.
 
@@ -222,6 +225,7 @@ Chaque modification est journalisée avec l'avant et l'après.
 | Mineur : informations ou justificatif manquants, ou majeur | Refusé |
 | Versement : compte comptable manquant, client gelé, date invalide, caisse absente | Versement non enregistré |
 | Versement similaire déjà présent | Confirmation demandée |
+| Création : téléphone ou nom déjà connu, aucun lot, lot sans prix, montant nul | Avertissement, confirmation demandée |
 
 ---
 
@@ -287,3 +291,5 @@ R = réalise, A = approuve, C = consulté, I = informé.
 | Version | Date | Auteur | Objet |
 |---|---|---|---|
 | 1.0 | Octobre 2026 | | Création |
+| 1.1 | Octobre 2026 | | Avertissements à la création (doublon téléphone/nom, lot manquant ou sans prix, montant nul) |
+| 1.2 | Novembre 2026 | | Réaffectation proposée des commissions non payées au changement de commercial ou d'apporteur |
