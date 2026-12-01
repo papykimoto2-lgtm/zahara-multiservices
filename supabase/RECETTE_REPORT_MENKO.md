@@ -1,6 +1,14 @@
 # Report des évolutions Menko : exécution des scripts SQL sur la base de Zahara
 
-**Statut : recette locale faite, exécution sur la base de Zahara NON faite.** Ce document est le mode opératoire à suivre, lot par lot, avec l'accord du responsable.
+**Statut : EXÉCUTÉ le 01/12/2026 sur la base de Zahara (lots 1 à 6, 8 et 9 ; lot 7 sans objet), après recette locale.** Résultat : 221 tables `pi_*` (185 avant), données inchangées (2 parcelles, 210 clients, 313 lots, 3 dossiers fonciers), aucune des nouvelles tables ouverte au rôle `anon`.
+
+### Écarts entre ce mode opératoire et l'exécution réelle (à lire)
+1. **`pi_documents_meta.sql` : la fermeture de `pull_incremental` N'A PAS été appliquée.** Le script remplace `pull_incremental` par une version réservée au personnel connecté et retire le droit d'exécution à `anon`. L'ERP de Zahara synchronise avec un repli anonyme (`IMMO_SYNC_ANON_FALLBACK`) : la fermeture aurait coupé la synchronisation de certains postes. Appliqué : tables, déclencheur et mode « documents légers », **sans** garde et **sans** changement des droits (`anon` peut toujours exécuter, comme avant). La fermeture reste à faire dans le chantier de sécurité, après désactivation du repli anonyme.
+2. **`pi_smq.sql` n'a PAS été exécuté tel quel** : il crée les 12 tables du contrôle qualité avec une politique ouverte à `anon` (lecture, écriture et suppression sans authentification). Les 12 tables ont été créées **fermées** : règle `personnel_tout` (jeton du personnel), sécurité par ligne forcée, aucun droit pour `anon`.
+3. **Lot 7 (`foncier_sduga_recalage_abidjan87`) non exécuté** : il ne corrige que des couches SDUGA déjà chargées ; Zahara n'en avait aucune (tables créées vides au lot 5). Le SDUGA fourni avec l'application est déjà recalé.
+4. Les scripts ont été envoyés sans leurs commentaires (résultat vérifié identique en recette : fonctions, déclencheurs, politiques, colonnes, contraintes, index).
+
+Ce document est le mode opératoire initial, conservé pour mémoire ; il reste la référence pour le retour arrière de chaque script (section « Retour arrière » de chacun).
 
 ## 0. Avant de commencer
 1. **Point de restauration** de la base de Zahara (sauvegarde Supabase ou export) : à faire AVANT le premier script.
@@ -34,9 +42,9 @@ select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
 | 4 | `foncier_correctifs_l15`, `foncier_dossier_rattachement_l16`, `foncier_personnes_l17` | correctifs de revue, rattachement des dossiers, référentiel des personnes |
 | 5 | `foncier_territoire_l18`, `foncier_territoire_exact`, `foncier_secteurs_veille`, `foncier_sondages_sols`, `foncier_plans_fonciers` | module Territoire (couches, zones, veille, sols, plans) |
 | 6 | `foncier_portail_proprietaire`, `portail_plan_ensemble`, `pi_documents_meta` | portail propriétaire, plan d'ensemble, métadonnées des documents |
-| 7 | `foncier_sduga_recalage_abidjan87` | recalage du SDUGA (sans effet si aucune couche SDUGA n'est chargée) |
+| 7 | `foncier_sduga_recalage_abidjan87` | recalage du SDUGA (sans effet si aucune couche SDUGA n'est chargée) — **non exécuté, sans objet** |
 | 8 | `foncier_depot_fichiers_portail` (version mise à jour), `foncier_datum_parcelles`, `foncier_recherches_territoriales`, `foncier_demandes_portail_garde` | dépôt de fichiers et demandes du portail, système géodésique, recherches enregistrées |
-| 9 | `pi_smq` | tables du contrôle qualité ISO 9001 (le script était dans le dépôt mais n'a jamais été exécuté sur la base) |
+| 9 | `pi_smq` | tables du contrôle qualité ISO 9001 — **exécuté en version fermée** (voir écart 2) |
 
 ## 4. Contrôle après chaque lot
 ```sql
