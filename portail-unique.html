@@ -2596,11 +2596,11 @@
      Fonctions serveur fc_vue_plan_ensemble (liste) et fc_vue_plan_ensemble_image (une image, re-contrôlée contre mes programmes).
      Le statut juridique et sa mention sont toujours affichés ; les phases sont toujours « prévisionnelles, sans engagement ». */
   var ENS_MENTIONS={
-    projet:"Projet d'aménagement de MENKO. Document indicatif, non approuvé par l'administration, susceptible d'évoluer. Il ne constitue ni un engagement contractuel ni une garantie de réalisation.",
+    projet:"Projet d'aménagement de ZAHARA. Document indicatif, non approuvé par l'administration, susceptible d'évoluer. Il ne constitue ni un engagement contractuel ni une garantie de réalisation.",
     depose:"Plan déposé auprès de l'urbanisme, en cours d'instruction : il peut être modifié ou refusé. Document indicatif, sans valeur contractuelle.",
     approuve:"Plan approuvé par l'acte indiqué ci-dessous. Seul l'acte officiel fait foi."
   };
-  var ENS_STATUTS={ projet:'Projet MENKO — indicatif, non approuvé', depose:"Déposé à l'urbanisme — en instruction", approuve:'Approuvé par arrêté' };
+  var ENS_STATUTS={ projet:'Projet ZAHARA — indicatif, non approuvé', depose:"Déposé à l'urbanisme — en instruction", approuve:'Approuvé par arrêté' };
   function ensBloc(pl){
     var st=ENS_MENTIONS[pl.statut_plan]?pl.statut_plan:'projet', ph=Array.isArray(pl.phases)?pl.phases:[];
     var h='<div class="card" data-plan="'+esc(pl.id)+'"><strong>🧭 '+esc(pl.titre||'')+'</strong> <span style="font-size:.78rem;color:#4b6a8b;">v'+esc(pl.version||'')+' · '+esc(pl.date_plan||'')+(pl.programme?' · '+esc(pl.programme):'')+'</span>'
