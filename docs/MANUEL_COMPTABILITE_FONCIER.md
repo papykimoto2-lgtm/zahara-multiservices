@@ -225,6 +225,34 @@ Avant la clôture (procédure `MANUEL_COMPTABILITE`, COM-11) :
 
 > Le diagnostic ne tranche pas les décisions D10 (moment du produit) ni la méthode de sortie du coût des logements : il les rend mesurables.
 
+### CF-15 — Sortie du coût de revient des logements
+
+**Où** : Paramètres › Comptes par défaut › **🏠 Logements — sortie du coût de revient** ; rattrapage : Paiements › **🏠 Stock et sortie des logements**. **Qui** : comptabilité, avec l'expert-comptable.
+
+**Principe.** Les travaux sont passés en **charges** à chaque situation. Sans stock, le coût d'un logement invendu reste en charges et le résultat est décalé. Cette fonction **met en stock** le coût de revient saisi sur la fiche du logement, puis le **sort à la vente**.
+
+| Événement | Écriture | Identifiant |
+|---|---|---|
+| Entrée en stock (coût de revient saisi) | D **stock logement** (classe 3) / C **variation de stock** (classe 7, OHADA : 73) | `ecr_stock_logement_<lot>` |
+| Vente du logement | D variation / C stock, **même montant que l'entrée**, ajoutées à la vente | `ecr_vente_logement_<lot>` |
+| Vente annulée ou lot repassé non vendu | La vente et sa sortie disparaissent ; le stock revient | — |
+
+**Activation (décision de l'expert-comptable).**
+1. Renseigner **Logement — Stock** et **Logement — Variation de stock**. **Comptes vides = fonction désactivée**, rien ne change.
+2. Le produit des logements doit être constaté **« à la vente »**. Avec « à l'avancement », la sortie n'est pas automatisée (le diagnostic le signale).
+3. Saisir le **coût de revient** de chaque logement. À l'enregistrement du lot, l'entrée est passée ; à la vente, la sortie.
+4. Pour les lots et ventes **déjà existants**, lancer **🏠 Stock et sortie des logements** : aperçu chiffré et confirmation avant tout. Jamais automatique.
+
+**Garde-fous.**
+- **Pas de sortie sans entrée** : jamais de stock négatif.
+- Écriture **visée** ou **exercice clos** : laissée intacte, un message l'indique. Corriger par contre-passation.
+- Rattrapage : une vente **sans date** n'est pas redatée au jour du rattrapage, elle est ignorée.
+- Comptes non conformes (stock hors classe 3, variation hors classe 6 ou 7) : refusés avec un message.
+
+**Limite à connaître.** Le coût utilisé est le **coût de revient saisi** (en général un budget), pas le coût réellement engagé. Pour un logement en construction, le stock peut donc dépasser ce qui a été dépensé. La valorisation exacte de l'en-cours (coût engagé à la date de clôture) reste à arbitrer avec l'expert-comptable.
+
+**Contrôle.** Lots & Foncier › **🩺 Compta des lots** signale : entrée en stock absente, sortie absente de la vente, et le cas « à l'avancement ».
+
 ## 4. Écritures types
 
 | Événement | Débit | Crédit | Id d'écriture |

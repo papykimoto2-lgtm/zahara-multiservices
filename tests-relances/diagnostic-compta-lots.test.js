@@ -95,3 +95,45 @@ test('compte non saisi mais sans lot concerné : « à prévoir », pas « manqu
   const avec = an({ params: { comptes_defaut: { ...CD, terrain_tva_collectee: '' } }, lots: [lot('a', { terrain_tva: true })], clients: [cl('a')] });
   assert.equal(avec.comptes.find(c => c.cle === 'terrain_tva_collectee').etat, 'manquant');
 });
+
+/* ── Sortie du coût de revient des logements ── */
+const CDL = { ...CD, logement_stock: '341', logement_variation: '73' };
+const lg = (id, o) => lot(id, { nature: 'logement', cout_revient: 30000000, ...o });
+const ventes = (id, avecSortie) => ({ id: 'ecr_vente_logement_' + id, montant: 1, lignes: [{ compte: '4111', sens: 'D', montant: 1 }].concat(avecSortie ? [{ compte: '73', sens: 'D', montant: 3e7 }, { compte: '341', sens: 'C', montant: 3e7 }] : []) });
+
+test('logement : fonction désactivée → information seulement ; en service → entrée et sortie contrôlées', () => {
+  const off = an({ lots: [lg('L')], clients: [cl('L')], ecritures: [ventes('L', false)] });
+  assert.ok(off.lots.some(x => x.k === 'logement_sans_destockage')); assert.equal(off.info.sortie_logement_active, false);
+  const on = an({ params: { comptes_defaut: CDL }, lots: [lg('L')], clients: [cl('L')], ecritures: [ventes('L', true), e('ecr_stock_logement_L', 3e7)] });
+  assert.deepEqual(codes(on), []); assert.equal(on.info.sortie_logement_active, true);
+});
+
+test('logement en service : entrée absente (vendu ou non), sortie absente de la vente', () => {
+  const p = { comptes_defaut: CDL };
+  assert.ok(an({ params: p, lots: [lg('L', { statut: 'disponible' })], ecritures: [] }).lots.some(x => x.k === 'logement_entree_absente'));
+  const sansSortie = an({ params: p, lots: [lg('L')], clients: [cl('L')], ecritures: [ventes('L', false), e('ecr_stock_logement_L', 3e7)] });
+  const a = sansSortie.lots.find(x => x.k === 'logement_sortie_absente'); assert.ok(a); assert.equal(a.niveau, 'rouge');
+  assert.equal(an({ params: p, lots: [lg('L', { cout_revient: 0 })], clients: [cl('L')], ecritures: [ventes('L', false)] }).lots.some(x => /logement_(entree|sortie)/.test(x.k)), false);   // coût inconnu : rien d'attendu
+});
+
+test('logement : produit à l\'avancement → sortie non automatisée, signalée', () => {
+  const r = an({ params: { comptes_defaut: CDL, vente_logement_methode: 'avancement' }, lots: [lg('L')], clients: [cl('L')], ecritures: [ventes('L', false)] });
+  assert.equal(r.info.sortie_logement_active, false); assert.equal(r.info.sortie_logement_non_automatisee, true);
+  assert.equal(r.lots.some(x => x.k === 'logement_entree_absente'), false);
+});
+
+test('comptes logement : stock facultatif, variation « manquante » si le stock est saisi sans elle', () => {
+  const r = an({ params: { comptes_defaut: { ...CD, logement_stock: '341' } }, lots: [lg('L')], clients: [cl('L')] });
+  assert.equal(r.comptes.find(c => c.cle === 'logement_variation').etat, 'manquant'); assert.equal(r.comptes.find(c => c.cle === 'logement_variation').concernes, 1);
+  assert.equal(an({ lots: [lg('L')] }).comptes.find(c => c.cle === 'logement_stock').etat, 'facultatif');
+});
+
+test('double comptage du foncier : exact quand le coût des lots est ventilé (coût bâti + part de foncier)', () => {
+  const lots = [lot('a', { statut: 'disponible', _foncierVentile: true, _coutBati: 4000000 }), lot('b', { statut: 'disponible', _foncierVentile: true, _coutBati: 6000000 })];
+  const r = an({ parcelles: [{ id: 'pc', cout_total: 50000000, traitement_compta: 'stock' }], lots,
+    ecritures: [e('ecr_acq_parcelle_pc', 50000000), e('ecr_stock_terrain_a', 12000000), e('ecr_stock_terrain_b', 18000000)] });
+  const d = r.doubles[0]; assert.equal(d.exact, true); assert.equal(d.part_foncier_lots, (12000000 - 4000000) + (18000000 - 6000000)); assert.equal(d.plafond, 20000000);
+  assert.match(r.parcelles[0].texte, /foncier compté deux fois : 20000000 F/);
+  const mixte = an({ parcelles: [{ id: 'pc', cout_total: 5e7, traitement_compta: 'stock' }], lots: [lots[0], lot('c', { statut: 'disponible' })], ecritures: [e('ecr_acq_parcelle_pc', 5e7), e('ecr_stock_terrain_a', 12e6), e('ecr_stock_terrain_c', 9e6)] });
+  assert.equal(mixte.doubles[0].exact, false); assert.equal(mixte.doubles[0].part_foncier_lots, null);
+});

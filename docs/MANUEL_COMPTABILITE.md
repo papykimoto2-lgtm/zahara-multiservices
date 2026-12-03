@@ -482,7 +482,7 @@ Les régularisations saisies avant cette version n'ont pas de division : elles a
 - Fiche du lot (logement) : case « Vente soumise à TVA » et choix du prix saisi en TTC ou HT. Case décochée (défaut) : vente exonérée ou hors champ, comportement inchangé.
 - Case cochée : débit client TTC, crédit produit HT, crédit TVA collectée. Le taux est celui des Paramètres (taux TVA des terrains, sinon taux par défaut) ; le compte est `logement_tva_collectee` s'il est paramétré, sinon le compte de TVA collectée des terrains.
 - La TVA collectée alimente la déclaration de TVA du mois et la division du programme.
-- Reste à traiter : constatation du produit à l'avancement des travaux et sortie de coût des logements (pas de compte de stock logement paramétré à ce jour).
+- Reste à traiter : sortie du coût des logements avec le produit à l'avancement (la sortie existe, optionnelle, avec le produit à la vente : CF-15).
 
 ### Numéros de pièce uniques
 - Deux postes peuvent attribuer la même référence (le numéro est calculé sur la copie locale). Si la base refuse une référence déjà prise, la pièce reçoit automatiquement le numéro libre suivant et repart ; l'ancienne référence est conservée dans la pièce (`ref_precedente`) et un message l'indique.
@@ -493,4 +493,4 @@ Les régularisations saisies avant cette version n'ont pas de division : elles a
 - À l'avancement, une nouvelle vente débite le client du prix TTC, crédite le produit de la part acquise (prix HT × avancement du programme), le solde en **produits constatés d'avance (477)** et la TVA collectée. Exemple : prix 11 800 TTC, avancement 40 % → 702 : 4 000, 477 : 6 000, TVA : 1 800.
 - Fin de période : Comptabilité › Régularisations › **Produit à l'avancement**. Pour chaque programme : avancement calculé (dernière situation de chaque marché, pondérée par le montant) modifiable, date, « Constater ». L'écriture OD (477 / produit) ne passe que l'écart ; un avancement revu à la baisse passe l'écriture inverse. Rejouer à la même date remplace l'écriture.
 - Supprimer la vente supprime aussi ses écritures d'avancement. Les ventes déjà comptabilisées à la vente ne changent pas.
-- Hors périmètre : sortie du coût de revient des logements (pas de compte de stock logement) ; à arbitrer avec le cabinet pour la méthode retenue.
+- Sortie du coût de revient des logements : fonction optionnelle, **désactivée par défaut**, disponible avec le produit « à la vente » (voir `MANUEL_COMPTABILITE_FONCIER`, CF-15). Avec « à l'avancement », elle n'est pas automatisée ; la méthode reste à arbitrer avec le cabinet.

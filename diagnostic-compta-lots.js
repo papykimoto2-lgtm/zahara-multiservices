@@ -14,17 +14,20 @@
     terrain_stock:         { lib: 'Terrain — Compte de stock', role: 'Mise en stock et déstockage des terrains (vide : comptabilité de stock désactivée)', facultatif: true },
     terrain_variation:     { lib: 'Terrain — Variation de stock', role: 'Mise en stock et déstockage des terrains' },
     terrain_achat:         { lib: 'Terrain — Achat / charge', role: 'Mise en stock d\'un terrain, parcelle en traitement « stock »' },
-    terrain_contrepartie:  { lib: 'Terrain — Contrepartie d\'acquisition', role: 'Mise en stock d\'un terrain, acquisition d\'une parcelle' }
+    terrain_contrepartie:  { lib: 'Terrain — Contrepartie d\'acquisition', role: 'Mise en stock d\'un terrain, acquisition d\'une parcelle' },
+    logement_stock:        { lib: 'Logement — Compte de stock', role: 'Sortie du coût de revient des logements (vide : fonction désactivée)', facultatif: true },
+    logement_variation:    { lib: 'Logement — Variation de stock (production stockée)', role: 'Entrée en stock et sortie du coût des logements (requis si le compte de stock logement est saisi)' }
   };
   var LIBELLES = {
     vente_non_comptabilisee: 'Vendu sans écriture de vente', sans_prix: 'Vendu sans prix : aucune écriture possible', periode_close: 'Écriture de rattrapage à dater dans un exercice clos',
     date_vente_absente: 'Date de vente absente : un rattrapage daterait du jour', sans_client: 'Vendu sans souscripteur rattaché', vente_orpheline: 'Écriture de vente pour un lot non vendu',
     vente_sans_lot: 'Écriture de vente dont le lot n\'existe plus', sans_cout: 'Coût de revient absent : ni déstockage ni marge fiable', entree_stock_absente: 'Coût connu mais entrée en stock non écrite',
-    logement_sans_destockage: 'Logement vendu : aucune sortie du coût de revient (non prévue aujourd\'hui)',
+    logement_sans_destockage: 'Logement vendu : aucune sortie du coût de revient (fonction désactivée)',
+    logement_entree_absente: 'Logement : coût connu mais entrée en stock non écrite', logement_sortie_absente: 'Logement vendu : entrée en stock écrite mais sortie du coût absente de la vente',
     sans_traitement: 'Parcelle avec un coût mais sans traitement comptable', acquisition_absente: 'Traitement choisi mais acquisition non comptabilisée', double_comptage: 'Double comptage possible du foncier (parcelle et lots en stock)'
   };
   var NIVEAU = { vente_non_comptabilisee: 'rouge', sans_prix: 'rouge', periode_close: 'rouge', vente_orpheline: 'rouge', vente_sans_lot: 'rouge', double_comptage: 'rouge',
-    date_vente_absente: 'orange', sans_client: 'orange', sans_cout: 'orange', entree_stock_absente: 'orange', acquisition_absente: 'orange', sans_traitement: 'orange', logement_sans_destockage: 'info' };
+    date_vente_absente: 'orange', sans_client: 'orange', sans_cout: 'orange', entree_stock_absente: 'orange', acquisition_absente: 'orange', sans_traitement: 'orange', logement_sans_destockage: 'info', logement_entree_absente: 'orange', logement_sortie_absente: 'rouge' };
 
   function num(x) { return parseFloat(x) || 0; }
   function tx(x) { return String(x == null ? '' : x).trim(); }
@@ -41,6 +44,7 @@
     var has = function (k) { return tx(cd[k]) !== ''; };
     var avancement = P.vente_logement_methode === 'avancement';
     var tauxTva = cd.terrain_taux_tva != null ? num(cd.terrain_taux_tva) : null;
+    var logementActif = has('logement_stock') && !avancement && has('logement_variation');   /* fonction de sortie du coût des logements en service */
 
     /* 1. Lots */
     var vendus = lots.filter(function (l) { return l.statut === 'vendu'; });
@@ -78,8 +82,14 @@
       if (terrain) {
         if (num(l.cout_revient) <= 0) ajouter(l, 'sans_cout');
         else if (has('terrain_stock') && !ecr['ecr_stock_terrain_' + l.id]) ajouter(l, 'entree_stock_absente');
-      } else ajouter(l, 'logement_sans_destockage', num(l.cout_revient) > 0 ? 'coût saisi non sorti : ' + Math.round(num(l.cout_revient)) + ' F' : 'coût de revient non saisi', { valeur: num(l.cout_revient) });
+      } else if (!logementActif) ajouter(l, 'logement_sans_destockage', num(l.cout_revient) > 0 ? 'coût saisi non sorti : ' + Math.round(num(l.cout_revient)) + ' F' : 'coût de revient non saisi', { valeur: num(l.cout_revient) });
+      else if (num(l.cout_revient) > 0 && ecr['ecr_stock_logement_' + l.id] && existe) {
+        var lg = ecr[id].lignes || [], stockC = tx(cd.logement_stock);
+        if (!lg.some(function (x) { return x.compte === stockC && x.sens === 'C'; })) ajouter(l, 'logement_sortie_absente', 'entrée ' + Math.round(num(ecr['ecr_stock_logement_' + l.id].montant)) + ' F, aucune ligne de sortie dans ' + id);
+      }
     });
+    /* Logements (vendus ou non) dont le coût est connu : l'entrée en stock est attendue dès que la fonction est en service */
+    if (logementActif) lots.forEach(function (l) { if (l.nature !== 'terrain' && num(l.cout_revient) > 0 && !ecr['ecr_stock_logement_' + l.id]) ajouter(l, 'logement_entree_absente'); });
     /* Écritures de vente sans lot vendu */
     Object.keys(ecr).forEach(function (id) {
       var m = /^ecr_vente_(terrain|logement)_(.+)$/.exec(id); if (!m) return;
@@ -104,10 +114,13 @@
       if (mode === 'stock' && acq) {
         var lotsP = lots.filter(function (l) { return l.parcelle_id === p.id && ecr['ecr_stock_terrain_' + l.id]; });
         var sommeLots = lotsP.reduce(function (t, l) { return t + num(ecr['ecr_stock_terrain_' + l.id].montant); }, 0);
+        /* Quand le coût du lot a été ventilé (coût bâti + part de foncier), la part de foncier comptée une seconde fois est connue exactement. */
+        var ventiles = lotsP.filter(function (l) { return l._foncierVentile && l._coutBati != null; });
+        var partFoncier = ventiles.reduce(function (t, l) { return t + Math.max(0, num(ecr['ecr_stock_terrain_' + l.id].montant) - num(l._coutBati)); }, 0), exact = ventiles.length === lotsP.length;
         if (lotsP.length && sommeLots > 0) {
-          var d = { parcelle: p, lots: lotsP.length, acquisition: num(acq.montant), stock_lots: sommeLots, plafond: Math.min(num(acq.montant), sommeLots) };
+          var d = { parcelle: p, lots: lotsP.length, acquisition: num(acq.montant), stock_lots: sommeLots, part_foncier_lots: exact ? partFoncier : null, exact: exact, plafond: Math.min(num(acq.montant), exact ? partFoncier : sommeLots) };
           doubles.push(d);
-          ajouterP(p, 'double_comptage', LIBELLES.double_comptage + ' — acquisition ' + Math.round(d.acquisition) + ' F, entrées de stock des lots ' + Math.round(sommeLots) + ' F (jusqu\'à ' + Math.round(d.plafond) + ' F comptés deux fois)', { detail: d });
+          ajouterP(p, 'double_comptage', LIBELLES.double_comptage + ' — acquisition ' + Math.round(d.acquisition) + ' F, entrées de stock des lots ' + Math.round(sommeLots) + ' F (' + (d.exact ? 'foncier compté deux fois : ' : 'jusqu\'à ') + Math.round(d.plafond) + ' F' + (d.exact ? '' : ' comptés deux fois') + ')', { detail: d });
         }
       }
     });
@@ -116,6 +129,9 @@
     var comptes = Object.keys(COMPTES).map(function (k) {
       var c = COMPTES[k], saisi = has(k), n = impact[k] || 0;
       if (k === 'terrain_stock') n = lots.filter(function (l) { return l.nature === 'terrain' && num(l.cout_revient) > 0; }).length;
+      var nLog = lots.filter(function (l) { return l.nature !== 'terrain' && num(l.cout_revient) > 0; }).length;
+      if (k === 'logement_stock') n = nLog;
+      if (k === 'logement_variation') n = has('logement_stock') ? nLog : 0;
       if ((k === 'terrain_achat' || k === 'terrain_contrepartie') && has('terrain_stock')) n = lots.filter(function (l) { return l.nature === 'terrain' && num(l.cout_revient) > 0; }).length + parcelles.filter(function (p) { return p.traitement_compta === 'stock'; }).length;
       /* « manquant » seulement si des lots en dépendent ; sinon « à prévoir » (pas de bruit pour un compte dont aucun lot n'a besoin). */
       return { cle: k, lib: c.lib, role: c.role, valeur: tx(cd[k]), etat: saisi ? 'ok' : (c.facultatif ? 'facultatif' : (n > 0 ? 'manquant' : 'a_prevoir')), concernes: saisi ? 0 : n };
@@ -128,7 +144,7 @@
         doubles: doubles.length, double_plafond: doubles.reduce(function (t, d) { return t + d.plafond; }, 0), anomalies_rouges: rouges,
         logements_sans_destockage: parCode.logement_sans_destockage || 0, valeur_logements_non_sortie: anomLots.filter(function (a) { return a.k === 'logement_sans_destockage'; }).reduce(function (t, a) { return t + (a.valeur || 0); }, 0) },
       comptes: comptes, lots: anomLots, parcelles: anomParc, doubles: doubles, par_code: parCode, libelles: LIBELLES,
-      info: { seuil_vendu_pct: num(P.seuil_immobilisation_pct) || 70, methode_logement: avancement ? 'avancement' : 'vente', versements_sans_ecriture: versementsSans.length, versements_sans_ecriture_montant: versementsSans.reduce(function (t, v) { return t + num(v.montant); }, 0) }
+      info: { seuil_vendu_pct: num(P.seuil_immobilisation_pct) || 70, methode_logement: avancement ? 'avancement' : 'vente', sortie_logement_active: logementActif, sortie_logement_non_automatisee: has('logement_stock') && avancement, versements_sans_ecriture: versementsSans.length, versements_sans_ecriture_montant: versementsSans.reduce(function (t, v) { return t + num(v.montant); }, 0) }
     };
   }
 

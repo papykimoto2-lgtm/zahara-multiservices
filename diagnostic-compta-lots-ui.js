@@ -62,12 +62,12 @@ function dclRendre() {
   else h += '<div class="table-wrap"><table style="font-size:12px;"><tbody>' + r.parcelles.map(function (a) {
     var s = DCL_NIV[a.niveau], p = a.parcelle;
     return '<tr><td>' + s[2] + '</td><td><strong>' + dclH(p.nom || p.reference || p.designation || p.id) + '</strong></td><td>' + dclH(a.texte) + '</td></tr>'; }).join('') + '</tbody></table></div>'
-    + (r.doubles.length ? '<div style="font-size:11px;color:var(--blanc-dim);margin-top:4px;">Double comptage : la parcelle en traitement « stock » est comptabilisée à l\'acquisition, et le coût de revient de ses lots (qui reprend la part de foncier) est aussi mis en stock. À faire arbitrer avant tout rattrapage : le montant exact dépend de la part de foncier incluse dans le coût de chaque lot.</div>' : '');
+    + (r.doubles.length ? '<div style="font-size:11px;color:var(--blanc-dim);margin-top:4px;">Double comptage : la parcelle en traitement « stock » est comptabilisée à l\'acquisition, et le coût de revient de ses lots (qui reprend la part de foncier) est aussi mis en stock. À faire arbitrer avant tout rattrapage. Quand le coût des lots a été ventilé, le montant affiché est exactement la part de foncier comptée deux fois ; sinon c\'est un plafond.</div>' : '');
 
   /* 4. Informations */
   h += '<h4 style="margin:14px 0 6px;">4. À savoir</h4><ul style="font-size:12px;line-height:1.7;margin-left:18px;">'
     + '<li>Un lot passe « vendu » dès que le % encaissé atteint <strong>' + dclH(r.info.seuil_vendu_pct) + ' %</strong> (<code>seuil_immobilisation_pct</code>) : le produit est constaté à ce moment, pas à la signature ni à la livraison.</li>'
-    + '<li>Produit des logements : <strong>' + (r.info.methode_logement === 'avancement' ? 'à l\'avancement des travaux' : 'à la vente') + '</strong>. La sortie du coût de revient des logements n\'est pas prévue aujourd\'hui.</li>'
+    + '<li>Produit des logements : <strong>' + (r.info.methode_logement === 'avancement' ? 'à l\'avancement des travaux' : 'à la vente') + '</strong>. Sortie du coût de revient des logements : <strong>' + (r.info.sortie_logement_active ? 'en service' : r.info.sortie_logement_non_automatisee ? 'non automatisée avec le produit à l\'avancement' : 'désactivée (comptes « Logement — Stock » et « Variation » vides)') + '</strong>.</li>'
     + '<li>Versements sans écriture : <strong>' + r.info.versements_sans_ecriture + '</strong> (' + dclH(dclF(r.info.versements_sans_ecriture_montant)) + '). Détail dans Paiements › Contrôles.</li></ul>';
   b.innerHTML = h;
 }
