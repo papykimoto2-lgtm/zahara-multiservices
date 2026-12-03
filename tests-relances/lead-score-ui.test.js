@@ -14,6 +14,7 @@ test('pipeline : pastille de score, tri des plus chauds en haut, liste « À app
         { id: 'chaud', nom: 'Chaud <img src=x onerror=window.__xss=1>', tel: '0722222222', stade: 'contact', created_at: j(1), date_contact: j(1), source: 'site_web', budget: 15000000, date_relance: j(-2) },
         { id: 'neg', nom: 'Negoce', tel: '0733333333', stade: 'negociation', created_at: j(2), budget: 20000000 }
       ];
+      APP._plFil = 'immobilier'; APP._plVue = 'leads';      /* le pipeline s'ouvre sur la filière « foncier » : les prospects de test sont immobiliers */
       renderPipeline();
       const col = document.querySelector('.pl-col-body');          // 2e colonne = contact : chaud avant froid
       const cols = document.querySelectorAll('.pl-col-body');
