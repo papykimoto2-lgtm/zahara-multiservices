@@ -184,16 +184,17 @@ L'ERP attribue une **référence** : JL-année-numéro de 5 chiffres. L'écritur
 
 #### Contrôles des écritures (bouton 🔎 Contrôles)
 
-**Où** : Comptabilité › Écritures › **🔎 Contrôles**. À lancer avant le visa du mois. Quatre onglets :
+**Où** : Comptabilité › Écritures › **🔎 Contrôles**. À lancer avant le visa du mois. Cinq onglets :
 
 | Onglet | Ce qu'il repère | Action |
 |---|---|---|
 | **Dates** | Date absente, illisible, impossible, année improbable, datée du futur, ou avec une heure | Corriger ou normaliser la date ; les dotations et écritures prévues datées du futur sont signalées à part |
 | **Doublons** | Plusieurs écritures de même date, compte, montant et libellé | Annuler le doublon par contre-passation (COM-09) |
 | **Extournes de commissions** | Extournes non synchronisées avec le cloud | Régulariser (synchronisation) ; l'extourne n'est pas à recréer |
+| **Sans division** | Pièces rattachées à aucune division (entité juridique) : elles sortent des états, de la TVA et de la clôture de chaque division. Classées en : rattachables (division déduite du programme, du client ou du lot), visées, sur exercice clos, à arbitrer | **Rattacher** les pièces déductibles (non visées, exercice ouvert) ; choisir la division à la main pour les autres ; une pièce visée se corrige par contre-passation |
 | **Comptes de TVA** | Comptes de TVA par défaut manquants ou ambigus (le plan interne appelle 443 la TVA facturée, 444 la TVA récupérable, 445 la TVA à décaisser) | Choisir le bon compte dans les paramètres : l'ERP ne convertit rien automatiquement |
 
-Aucune correction n'est automatique : chaque ligne se traite après vérification, et une pièce visée se corrige par contre-passation.
+Une pièce générée par l'application reçoit désormais sa division à l'enregistrement quand elle porte un programme, un client ou un lot. À la saisie manuelle, avec plusieurs divisions, un message prévient si aucune division n'est choisie. Aucune autre correction n'est automatique : chaque ligne se traite après vérification, et une pièce visée se corrige par contre-passation.
 
 ### COM-08 — Viser les écritures
 
@@ -363,9 +364,133 @@ Aucune correction n'est automatique : chaque ligne se traite après vérificatio
 
 **Règles de ventilation avec rattachement par défaut** (Caisse › ⚙️ Configurer les règles) : une règle « mot-clé → compte » peut porter un programme ou une opération et une section. À la ventilation (automatique ou manuelle), l'écriture **et le bon** reçoivent ce rattachement, **à trois conditions** : le mouvement est ventilé sur le compte de la règle (un autre compte choisi à la main n'hérite de rien), le bon n'a aucun rattachement saisi, et il n'a pas été rattaché à la main (marqué « manuel » dès qu'on modifie son rattachement). Les règles existantes continuent de fonctionner sans changement. Dans « Rattacher… », **⚡ Appliquer les règles de ventilation** rattache d'un coup les écritures de caisse sans axe correspondant à une règle (hors manuelles et visées).
 
+### TVA par division
+
+Chaque division est une entité juridique (NCC, RCCM propres) : elle déclare, liquide et reporte son crédit de TVA seule.
+
+- **🧾 Déclaration de TVA → Entité déclarante** : choisir la division. Le calcul, le crédit reporté, le rapprochement et l'impression (NCC, RCCM, raison sociale de la division) ne portent que sur ses pièces.
+- **Toutes** (≥ 2 divisions) : lecture seule. La liquidation exige une division.
+- **Pièces sans division** : calculées à part, à affecter avant de déclarer (Contrôles → Sans division).
+- **Liquidation** : une pièce `TVA-AAAAMM-Dn` par division et par mois, rattachée à la division (clôture de l'exercice de la division respectée).
+- **Reprise** : les déclarations antérieures (sans division) ne sont pas réparties. Le crédit reporté d'une division démarre à 0 : saisir une régularisation d'ouverture si l'entité avait un crédit, après avis de l'expert-comptable.
+
+### Numérotation par division
+
+Avec ≥ 2 divisions, chaque entité a sa séquence continue : `JL-2026-D1-00001`, `JL-2026-D2-00001`. Le code `Dn` est attribué une fois à la division. Entité unique : format inchangé.
+
+- Appliquée aux écritures manuelles (JL), dès que la division est choisie ou déduite.
+- Les pièces automatiques (commissions, encaissements, stock…) gardent la séquence commune : leur division est affectée après coup.
+- Les références déjà émises ne changent pas. Une séquence n'est jamais réutilisée, même après suppression.
+
+### Opération intragroupe (assistant)
+
+**Comptabilité → Intragroupe → Registre des flux → ➕ Opération intragroupe.** Une opération entre deux divisions passe d'un seul geste en deux pièces miroir, une par division.
+
+| Nature | Division A (émettrice) | Division B (bénéficiaire) |
+|---|---|---|
+| Avance ou remboursement de trésorerie | D liaison / C trésorerie | D trésorerie / C liaison |
+| Refacturation de charges ou prestation | D liaison TTC / C produit HT / C TVA collectée | D charge HT / D TVA déductible / C liaison TTC |
+
+- Mêmes date, montant et libellé ; `intra_id` commun ; numérotation propre à chaque division ; pièces en brouillard, visées par chaque entité.
+- Refus si les deux divisions sont identiques, si l'exercice d'une des deux est clos, ou si le montant est nul.
+- La TVA déductible de B suit le circuit normal : enregistrer la FNE de A dans « Justif. TVA ».
+- Bandeau d'alerte : pièces sur comptes de liaison saisies hors assistant (contrepartie non garantie). La matrice de réciprocité reste le contrôle de fond.
+- Le compte **451 Groupe et associés** (seul compte de liaison du plan interne) est surveillé par défaut. Créer un compte de détail (ex. 4511) au Paramétrage si besoin. Comptes à valider avec l'expert-comptable.
+- Non traité : élimination des marges internes (stocks, cessions d'immobilisations), à saisir en élimination manuelle.
+
+### Versements, frais de souscription et ventes (règles métier)
+
+| Situation | Écriture |
+|---|---|
+| Versement avant la vente du lot | D trésorerie / C **419 Clients créditeurs — avances reçues** (acompte) |
+| Vente du lot (passage à « vendu ») | Vente D client / C produit, puis **reclassement** D 419 / C client des avances reçues du lot (`RA-<lot>`) |
+| Versement après la vente | D trésorerie / C client |
+| Frais de souscription (TVA « Oui », défaut) | D trésorerie TTC / C produit HT / C TVA collectée |
+| Frais de souscription (TVA « Non ») | D trésorerie / C produit |
+
+- Le compte d'avances se règle par `comptes_defaut.client_acomptes` (défaut **419**) ; la TVA des frais utilise le compte de TVA collectée des terrains et le taux paramétré.
+- Réglage : Paramètres → Société → Paramètres comptables → « TVA sur les frais de souscription ». Sans compte de TVA collectée paramétré, les frais sont passés sans TVA et un avertissement s'affiche.
+- Le reclassement se recalcule si un versement est modifié après la vente, et disparaît si la vente est annulée.
+- Parcelle vendue sans coût de revient ou sans compte de stock : avertissement « marge surévaluée ».
+- Les écritures déjà passées ne changent pas : seules les nouvelles suivent ces règles.
+- **Non traité** : constatation du produit des logements à l'avancement, TVA des logements (régime à confirmer avec l'expert-comptable).
+
+### Division du foncier
+
+Toute la filière foncière (opérations d'aménagement, parcelles, cessions, acquisitions, stocks fonciers) relève d'une seule entité : **Menko SARL**.
+
+- La division du foncier se règle dans **Contrôles des écritures → Sans division → « Division du foncier »**. À défaut, l'ERP retient la seule division dont le nom contient « menko » et « sarl ».
+- Une pièce foncière sans division reçoit cette division, quel que soit son programme.
+- Les pièces foncières déjà rattachées à une autre division, non visées et sur exercice ouvert, se réaffectent d'un clic (« Réaffecter »). Les pièces visées et celles des exercices clos ne sont jamais touchées : contre-passation.
+- Les ventes de lots et de logements des programmes suivent la division de leur programme, pas celle du foncier.
+
+### Filtre par division
+
+Le sélecteur **🏢 Toutes divisions** en tête de la comptabilité s'applique à tous les états : journal, balance, grand livre (et son intervalle), compte de résultat, bilan, trésorerie, état périodique, état du journal, tiers 461/462 et totaux de personnel.
+
+- **Une division** : seules ses pièces comptent. Le sélecteur s'affiche en gras et cerclé quand un filtre est actif.
+- **⚠️ Pièces sans division** : les pièces sans division (ou rattachées à une division supprimée), à rattacher via Contrôles → Sans division.
+- Un utilisateur limité à sa division ne peut pas changer de filtre.
+- L'export FEC et la clôture ont leur propre choix de division.
+
 **Non fait** : contrôle « charges analytiques d'un programme ↔ bilan de promotion » (les deux ne mesurent pas la même chose : stock, calendrier, TVA ; à cadrer avec l'expert-comptable).
 
 | Version | Date | Auteur | Objet |
 |---|---|---|---|
 | 1.0 | Octobre 2026 | | Création |
 | 1.1 | Octobre 2026 | | Contrôles des écritures (dates, doublons, extournes de commissions, comptes de TVA par défaut) |
+| 1.2 | Décembre 2026 | | Onglet « Sans division » des contrôles, division déduite à l'enregistrement |
+| 1.3 | Décembre 2026 | | TVA déclarée, liquidée et reportée par division |
+| 1.4 | Décembre 2026 | | Numérotation des écritures par division |
+| 1.5 | Décembre 2026 | | Assistant d'opération intragroupe, compte 451 surveillé par défaut |
+| 1.6 | Décembre 2026 | | FEC : numérotation des écritures déterministe (date, création, référence, id) |
+| 1.7 | Décembre 2026 | | Avances reçues (419) et reclassement à la vente, TVA sur frais de souscription, alerte coût de revient |
+| 1.8 | Décembre 2026 | | Division du foncier (Menko SARL) : rattachement automatique et réaffectation |
+| 1.9 | Décembre 2026 | | Filtre par division étendu à tous les états, option « Pièces sans division » |
+
+### Changement d'année ou de division
+Le choix de l'année ou de la division, en haut de la page, recalcule l'onglet ouvert (Comptes tiers avec son sous-onglet, Relations intragroupe, Rapprochement, Versements, Brouillards, Clôture, Bilan d'ouverture, Amortissements). La déclaration de TVA s'ouvre sur la division choisie.
+
+### Bilan d'ouverture par division
+- Un bilan d'ouverture se saisit entité par entité : sélecteur « Entité concernée » en haut de l'onglet (relié au sélecteur de la page).
+- « Toutes divisions » : saisie refusée. « Sans division » : pièces hors groupe.
+- Chaque division s'équilibre séparément (compte de liaison 890).
+- Exercice clôturé pour la division : enregistrement et suppression refusés.
+- L'alerte « à-nouveaux automatiques déjà générés » ne concerne que la division choisie.
+
+### TVA non récupérable : incorporation au coût
+À la liquidation, la TVA non déductible (quote-part du prorata, pièces sans FNE en politique stricte) s'ajoute au coût de l'élément acheté : débit du compte de charge, de stock ou d'immobilisation de la pièce d'origine, au prorata de son montant. Exemple : prorata 80 %, achat 605 (TVA 180) et immobilisation 241 (TVA 900) → 36 en 605, 180 en 241.
+- Case « Incorporer la TVA non récupérable au coût » dans la déclaration de TVA (cochée par défaut). Décochée : tout va au compte technique unique (6461 par défaut, paramétrable).
+- Pièce sans compte de classe 2, 3 ou 6 débité : part reprise au compte technique.
+- Aucune autre écriture n'est modifiée : le détail par compte de TVA déductible reste soldé en totalité.
+
+### Division et année : couverture par onglet
+| Onglet | Division | Année |
+|---|---|---|
+| Journal, Balance, Grand livre, Bilan, Résultat, Trésorerie, État périodique, Clôture & FEC, Bilan d'ouverture, TVA | oui | oui |
+| Comptes tiers 411, 4111, 422, 401, 44x, 461, Échéances, indicateurs | oui (client = division de son programme ; cession = division du foncier ; employé = sa fiche) | soldes cumulés à ce jour |
+| Versements | oui | exercice choisi (sauf période saisie) |
+| Amortissements | oui | exercice choisi |
+| Rapprochement bancaire (côté comptabilité) | oui | exercice choisi si aucun mois |
+| Analytique | oui | oui |
+| Régularisations | chaque régularisation porte sa division ; saisie refusée sur « Toutes divisions » | oui |
+| Relations intragroupe | sans objet (flux entre divisions) | oui |
+| Factures à ventiler, Brouillards caisse | sans division à ce stade / sélecteur propre | — |
+Les régularisations saisies avant cette version n'ont pas de division : elles apparaissent sous « Toutes » et « Sans division ».
+
+### TVA sur la vente d'un logement
+- Fiche du lot (logement) : case « Vente soumise à TVA » et choix du prix saisi en TTC ou HT. Case décochée (défaut) : vente exonérée ou hors champ, comportement inchangé.
+- Case cochée : débit client TTC, crédit produit HT, crédit TVA collectée. Le taux est celui des Paramètres (taux TVA des terrains, sinon taux par défaut) ; le compte est `logement_tva_collectee` s'il est paramétré, sinon le compte de TVA collectée des terrains.
+- La TVA collectée alimente la déclaration de TVA du mois et la division du programme.
+- Reste à traiter : constatation du produit à l'avancement des travaux et sortie de coût des logements (pas de compte de stock logement paramétré à ce jour).
+
+### Numéros de pièce uniques
+- Deux postes peuvent attribuer la même référence (le numéro est calculé sur la copie locale). Si la base refuse une référence déjà prise, la pièce reçoit automatiquement le numéro libre suivant et repart ; l'ancienne référence est conservée dans la pièce (`ref_precedente`) et un message l'indique.
+- L'index unique côté base est préparé, non appliqué : `supabase/compta_ref_unique.sql` (ordre : publier l'application, vérifier qu'il n'y a aucun doublon, créer l'index). Il ne couvre que les références numérotées ; les références répétées par nature (BO-2026, AN-2026) sont exclues.
+
+### Produit des ventes de logements à l'avancement des travaux
+- Paramètres › « Constatation du produit des ventes de logements » : **À la vente** (défaut, comportement historique : 100 % du prix en produit) ou **À l'avancement**.
+- À l'avancement, une nouvelle vente débite le client du prix TTC, crédite le produit de la part acquise (prix HT × avancement du programme), le solde en **produits constatés d'avance (477)** et la TVA collectée. Exemple : prix 11 800 TTC, avancement 40 % → 702 : 4 000, 477 : 6 000, TVA : 1 800.
+- Fin de période : Comptabilité › Régularisations › **Produit à l'avancement**. Pour chaque programme : avancement calculé (dernière situation de chaque marché, pondérée par le montant) modifiable, date, « Constater ». L'écriture OD (477 / produit) ne passe que l'écart ; un avancement revu à la baisse passe l'écriture inverse. Rejouer à la même date remplace l'écriture.
+- Supprimer la vente supprime aussi ses écritures d'avancement. Les ventes déjà comptabilisées à la vente ne changent pas.
+- Hors périmètre : sortie du coût de revient des logements (pas de compte de stock logement) ; à arbitrer avec le cabinet pour la méthode retenue.
