@@ -212,6 +212,19 @@ Avant la clôture (procédure `MANUEL_COMPTABILITE`, COM-11) :
 
 ---
 
+### CF-14 — Diagnostic comptable des lots et parcelles
+
+**Où** : Lots & Foncier › **🩺 Compta des lots**. **Qui** : comptabilité, service Foncier, direction. **Lecture seule** : l'écran n'écrit ni ne modifie aucune écriture. À consulter avant tout rattrapage et chaque mois.
+
+1. **Comptes par défaut** : chaque compte nécessaire aux ventes et à la mise en stock est listé avec son état. *Non paramétré* = des lots en dépendent (nombre indiqué). *Non saisi (aucun lot concerné)* = à prévoir. *Vide : stock désactivé* = pas de comptabilité de stock des terrains.
+2. **Lots vendus** : pour chacun, l'écriture attendue (`ecr_vente_terrain_<lot>` ou `ecr_vente_logement_<lot>`) existe-t-elle ? Sinon, la **cause** est nommée (compte manquant, ou comptes présents : lancer le rattrapage).
+3. **Points suivis** : vendu sans prix ; date de vente absente (un rattrapage daterait du jour) ; **rattrapage tombant dans un exercice clos** ; vendu sans souscripteur ; terrain sans coût de revient ; coût connu sans entrée en stock ; écriture de vente d'un lot non vendu ou disparu ; **logement vendu dont le coût n'est pas sorti du stock** (information, non prévu aujourd'hui).
+4. **Parcelles** : coût sans traitement comptable ; traitement choisi sans écriture d'acquisition ; **double comptage possible du foncier** (parcelle en traitement « stock » dont les lots ont aussi une entrée en stock). Le plafond affiché est le plus petit des deux montants ; le montant exact dépend de la part de foncier reprise dans le coût de revient de chaque lot.
+5. **À savoir** : seuil de passage à « vendu » (`seuil_immobilisation_pct`, 70 % par défaut), méthode de constatation du produit des logements, versements sans écriture.
+6. **⬇ CSV** exporte tous les points pour l'expert-comptable.
+
+> Le diagnostic ne tranche pas les décisions D10 (moment du produit) ni la méthode de sortie du coût des logements : il les rend mesurables.
+
 ## 4. Écritures types
 
 | Événement | Débit | Crédit | Id d'écriture |
