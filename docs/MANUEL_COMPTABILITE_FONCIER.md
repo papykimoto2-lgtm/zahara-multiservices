@@ -212,6 +212,77 @@ Avant la clôture (procédure `MANUEL_COMPTABILITE`, COM-11) :
 
 ---
 
+### CF-14 — Diagnostic comptable des lots et parcelles
+
+**Où** : Lots & Foncier › **🩺 Compta des lots**. **Qui** : comptabilité, service Foncier, direction. **Lecture seule** : l'écran n'écrit ni ne modifie aucune écriture. À consulter avant tout rattrapage et chaque mois.
+
+1. **Comptes par défaut** : chaque compte nécessaire aux ventes et à la mise en stock est listé avec son état. *Non paramétré* = des lots en dépendent (nombre indiqué). *Non saisi (aucun lot concerné)* = à prévoir. *Vide : stock désactivé* = pas de comptabilité de stock des terrains.
+2. **Lots vendus** : pour chacun, l'écriture attendue (`ecr_vente_terrain_<lot>` ou `ecr_vente_logement_<lot>`) existe-t-elle ? Sinon, la **cause** est nommée (compte manquant, ou comptes présents : lancer le rattrapage).
+3. **Points suivis** : vendu sans prix ; date de vente absente (un rattrapage daterait du jour) ; **rattrapage tombant dans un exercice clos** ; vendu sans souscripteur ; terrain sans coût de revient ; coût connu sans entrée en stock ; écriture de vente d'un lot non vendu ou disparu ; **logement vendu dont le coût n'est pas sorti du stock** (information, non prévu aujourd'hui).
+4. **Parcelles** : coût sans traitement comptable ; traitement choisi sans écriture d'acquisition ; **double comptage possible du foncier** (parcelle en traitement « stock » dont les lots ont aussi une entrée en stock). Le montant est exact pour les lots ventilés (CF-16).
+5. **À savoir** : seuil de passage à « vendu » (`seuil_immobilisation_pct`, 70 % par défaut), méthode de constatation du produit des logements, versements sans écriture.
+6. **⬇ CSV** exporte tous les points pour l'expert-comptable.
+
+> Le diagnostic ne tranche pas les décisions D10 (moment du produit) ni la méthode de sortie du coût des logements : il les rend mesurables.
+
+### CF-15 — Sortie du coût de revient des logements
+
+**Où** : Paramètres › Comptes par défaut › **🏠 Logements — sortie du coût de revient** ; rattrapage : Paiements › **🏠 Stock et sortie des logements**. **Qui** : comptabilité, avec l'expert-comptable.
+
+**Principe.** Les travaux sont passés en **charges** à chaque situation. Sans stock, le coût d'un logement invendu reste en charges et le résultat est décalé. Cette fonction **met en stock** le coût de revient saisi sur la fiche du logement, puis le **sort à la vente**.
+
+| Événement | Écriture | Identifiant |
+|---|---|---|
+| Entrée en stock (coût de revient saisi) | D **stock logement** (classe 3) / C **variation de stock** (classe 7, OHADA : 73) | `ecr_stock_logement_<lot>` |
+| Vente du logement | D variation / C stock, **même montant que l'entrée**, ajoutées à la vente | `ecr_vente_logement_<lot>` |
+| Vente annulée ou lot repassé non vendu | La vente et sa sortie disparaissent ; le stock revient | — |
+
+**Activation (décision de l'expert-comptable).**
+1. Renseigner **Logement — Stock** et **Logement — Variation de stock**. **Comptes vides = fonction désactivée**, rien ne change.
+2. Le produit des logements doit être constaté **« à la vente »**. Avec « à l'avancement », la sortie n'est pas automatisée (le diagnostic le signale).
+3. Saisir le **coût de revient** de chaque logement. À l'enregistrement du lot, l'entrée est passée ; à la vente, la sortie.
+4. Pour les lots et ventes **déjà existants**, lancer **🏠 Stock et sortie des logements** : aperçu chiffré et confirmation avant tout. Jamais automatique.
+
+**Garde-fous.**
+- **Pas de sortie sans entrée** : jamais de stock négatif.
+- Écriture **visée** ou **exercice clos** : laissée intacte, un message l'indique. Corriger par contre-passation.
+- Rattrapage : une vente **sans date** n'est pas redatée au jour du rattrapage, elle est ignorée.
+- Comptes non conformes (stock hors classe 3, variation hors classe 6 ou 7) : refusés avec un message.
+
+**Limite à connaître.** Le coût utilisé est le **coût de revient saisi** (en général un budget), pas le coût réellement engagé. Pour un logement en construction, le stock peut donc dépasser ce qui a été dépensé. La valorisation exacte de l'en-cours (coût engagé à la date de clôture) reste à arbitrer avec l'expert-comptable.
+
+**Foncier.** Si la parcelle est déjà en stock, le logement n'y remet pas son foncier : l'entrée ne porte que le coût hors foncier, et la vente sort aussi la quote-part de foncier du **stock terrain** (voir CF-16).
+
+**Contrôle.** Lots & Foncier › **🩺 Compta des lots** signale : entrée en stock absente, sortie absente de la vente, foncier non sorti, et le cas « à l'avancement ».
+
+### CF-16 — Double comptage du foncier : règle et correction
+
+**Le problème.** Une parcelle en traitement **« stock »** met **tout** son coût en stock à l'acquisition (`ecr_acq_parcelle_<id>` : D achat / C contrepartie, D stock / C variation). Le coût de revient d'un lot ventilé reprend ensuite sa **quote-part de foncier** (`_coutFoncier`) ; l'entrée en stock du lot la mettait **une seconde fois** en stock, achat et dette fournisseur compris.
+
+**La règle appliquée désormais** (parcelle en stock, acquisition écrite, lot ventilé) :
+
+| Poste | Montant |
+|---|---|
+| Entrée en stock du lot (terrain ou logement) | **coût hors foncier** = coût de revient − quote-part de foncier |
+| Sortie à la vente d'un terrain | coût de revient **complet** (même compte de stock : elle solde le foncier de la parcelle et le coût du lot) |
+| Sortie à la vente d'un logement (fonction CF-15 active) | coût hors foncier depuis le **stock logement** + quote-part de foncier depuis le **stock terrain** (D variation terrain / C stock terrain) |
+
+Résultat : le foncier n'est compté qu'une fois ; après la vente de tous les lots, le stock du programme est **soldé** (testé : 60 M entrés, 60 M sortis).
+
+**Automatique pour les nouvelles écritures.** L'entrée d'un lot suit la règle dès son enregistrement ou sa ventilation. Poser, modifier ou retirer l'acquisition d'une parcelle **remet à jour** l'entrée de ses lots.
+
+**Les écritures déjà passées** ne sont jamais réécrites en silence : **Paiements › 🧹 Corriger le double comptage du foncier**.
+1. Aperçu chiffré : entrées à corriger, montant retiré des achats, de la dette et du stock ; lots bloqués.
+2. Confirmation obligatoire. Chaque entrée est réduite au coût hors foncier ; la vente d'un logement déjà vendu est régénérée pour rester cohérente.
+3. **Bloqués, jamais touchés** : entrée visée, exercice clos, vente visée, vente sans date. À **contre-passer** à la main (COM-09), puis relancer.
+4. Idempotent : relancer ne change plus rien.
+
+**Cas non corrigés automatiquement.**
+- Parcelle **immobilisée** (classe 22) dont les lots reprennent le foncier en stock : le terrain est à la fois à l'actif immobilisé et en stock. La vraie correction est un **reclassement 22 → stock** ou un changement de traitement : décision de l'expert-comptable. Le diagnostic le signale en rouge.
+- Lots **non ventilés** : sans ventilation, rien ne prouve que leur coût reprend le foncier. Le diagnostic demande de le vérifier.
+
+**Contrôle.** Lots & Foncier › **🩺 Compta des lots** chiffre exactement le double comptage restant, la parcelle immobilisée à arbitrer, et la part de foncier d'un logement non sortie du stock terrain.
+
 ## 4. Écritures types
 
 | Événement | Débit | Crédit | Id d'écriture |
