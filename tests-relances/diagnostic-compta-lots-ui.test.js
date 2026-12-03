@@ -16,7 +16,7 @@ test('diagnostic compta des lots : lu dans la vraie compta, filtre, export, lect
       DATA.lots = [
         { id: 'L1', numero: 'T1', programme_id: 'P', parcelle_id: 'pc', nature: 'terrain', statut: 'vendu', prix: 20000000, cout_revient: 12000000, date_vente: '2026-10-01' },
         { id: 'L2', numero: 'M1', programme_id: 'P', nature: 'logement', statut: 'vendu', prix: 60000000, cout_revient: 40000000, date_vente: '2026-10-05' },
-        { id: 'L3', numero: 'T2', programme_id: 'P', parcelle_id: 'pc', nature: 'terrain', statut: 'disponible', prix: 15000000, cout_revient: 9000000 }];
+        { id: 'L3', numero: 'T2', programme_id: 'P', parcelle_id: 'pc', nature: 'terrain', statut: 'disponible', prix: 15000000, cout_revient: 9000000, _foncierVentile: true, _coutFoncier: 5000000, _coutBati: 4000000 }];
       DATA.clients = [{ id: 'c1', lot_id: 'L1' }, { id: 'c2', lot_id: 'L2' }];
       DATA.ecritures = [{ id: 'ecr_acq_parcelle_pc', montant: 50000000, lignes: [] }, { id: 'ecr_stock_terrain_L3', montant: 9000000, lignes: [] }, { id: 'ecr_vente_logement_L2', montant: 60000000, lignes: [] }];
       DATA.versements = [{ id: 'v1', montant: 1000, statut: 'valide' }];

@@ -24,10 +24,13 @@
     vente_sans_lot: 'Écriture de vente dont le lot n\'existe plus', sans_cout: 'Coût de revient absent : ni déstockage ni marge fiable', entree_stock_absente: 'Coût connu mais entrée en stock non écrite',
     logement_sans_destockage: 'Logement vendu : aucune sortie du coût de revient (fonction désactivée)',
     logement_entree_absente: 'Logement : coût connu mais entrée en stock non écrite', logement_sortie_absente: 'Logement vendu : entrée en stock écrite mais sortie du coût absente de la vente',
-    sans_traitement: 'Parcelle avec un coût mais sans traitement comptable', acquisition_absente: 'Traitement choisi mais acquisition non comptabilisée', double_comptage: 'Double comptage possible du foncier (parcelle et lots en stock)'
+    sans_traitement: 'Parcelle avec un coût mais sans traitement comptable', acquisition_absente: 'Traitement choisi mais acquisition non comptabilisée', double_comptage: 'Foncier compté deux fois (parcelle en stock et entrées en stock des lots)',
+    foncier_immobilise_et_en_stock: 'Foncier à la fois immobilisé (parcelle) et mis en stock (lots)', foncier_non_ventile: 'Lots en stock sans ventilation du foncier : vérifier que leur coût ne reprend pas le foncier',
+    logement_sortie_foncier_absente: 'Logement vendu : part de foncier non sortie du stock des terrains'
   };
   var NIVEAU = { vente_non_comptabilisee: 'rouge', sans_prix: 'rouge', periode_close: 'rouge', vente_orpheline: 'rouge', vente_sans_lot: 'rouge', double_comptage: 'rouge',
-    date_vente_absente: 'orange', sans_client: 'orange', sans_cout: 'orange', entree_stock_absente: 'orange', acquisition_absente: 'orange', sans_traitement: 'orange', logement_sans_destockage: 'info', logement_entree_absente: 'orange', logement_sortie_absente: 'rouge' };
+    date_vente_absente: 'orange', sans_client: 'orange', sans_cout: 'orange', entree_stock_absente: 'orange', acquisition_absente: 'orange', sans_traitement: 'orange', logement_sans_destockage: 'info', logement_entree_absente: 'orange', logement_sortie_absente: 'rouge',
+    foncier_immobilise_et_en_stock: 'rouge', foncier_non_ventile: 'info', logement_sortie_foncier_absente: 'orange' };
 
   function num(x) { return parseFloat(x) || 0; }
   function tx(x) { return String(x == null ? '' : x).trim(); }
@@ -44,6 +47,10 @@
     var has = function (k) { return tx(cd[k]) !== ''; };
     var avancement = P.vente_logement_methode === 'avancement';
     var tauxTva = cd.terrain_taux_tva != null ? num(cd.terrain_taux_tva) : null;
+    var parc = {}; parcelles.forEach(function (p) { parc[p.id] = p; });
+    var modeDe = function (p) { return p && (p.traitement_compta === 'immobilisation' || p.traitement_compta === 'stock') ? p.traitement_compta : ''; };
+    var parcelleDe = function (l) { var pr = prog[l.programme_id]; return parc[l.parcelle_id || (pr && pr.parcelle_id) || '']; };
+    var foncierEnStock = function (l) { var p = parcelleDe(l); return l._foncierVentile && num(l._coutFoncier) > 0 && modeDe(p) === 'stock' && !!ecr['ecr_acq_parcelle_' + p.id] ? num(l._coutFoncier) : 0; };
     var logementActif = has('logement_stock') && !avancement && has('logement_variation');   /* fonction de sortie du coût des logements en service */
 
     /* 1. Lots */
@@ -87,6 +94,8 @@
         var lg = ecr[id].lignes || [], stockC = tx(cd.logement_stock);
         if (!lg.some(function (x) { return x.compte === stockC && x.sens === 'C'; })) ajouter(l, 'logement_sortie_absente', 'entrée ' + Math.round(num(ecr['ecr_stock_logement_' + l.id].montant)) + ' F, aucune ligne de sortie dans ' + id);
       }
+      if (logementActif && existe && foncierEnStock(l) > 0 && has('terrain_stock') && !(ecr[id].lignes || []).some(function (x) { return x.compte === tx(cd.terrain_stock) && x.sens === 'C'; }))
+        ajouter(l, 'logement_sortie_foncier_absente', Math.round(foncierEnStock(l)) + ' F de foncier restent dans le stock des terrains');
     });
     /* Logements (vendus ou non) dont le coût est connu : l'entrée en stock est attendue dès que la fonction est en service */
     if (logementActif) lots.forEach(function (l) { if (l.nature !== 'terrain' && num(l.cout_revient) > 0 && !ecr['ecr_stock_logement_' + l.id]) ajouter(l, 'logement_entree_absente'); });
@@ -107,22 +116,27 @@
     var anomParc = [], doubles = [];
     var ajouterP = function (p, k, texte, extra) { anomParc.push(Object.assign({ parcelle: p, k: k, niveau: NIVEAU[k], texte: texte }, extra || {})); parCode[k] = (parCode[k] || 0) + 1; };
     parcelles.forEach(function (p) {
-      var cout = num(p.cout_total), mode = p.traitement_compta === 'immobilisation' || p.traitement_compta === 'stock' ? p.traitement_compta : '';
-      var acq = ecr['ecr_acq_parcelle_' + p.id];
+      var cout = num(p.cout_total), mode = modeDe(p), acq = ecr['ecr_acq_parcelle_' + p.id];
       if (cout > 0 && !mode) ajouterP(p, 'sans_traitement', LIBELLES.sans_traitement + ' — coût ' + Math.round(cout) + ' F');
       if (cout > 0 && mode && !acq) ajouterP(p, 'acquisition_absente', LIBELLES.acquisition_absente + ' (' + mode + ')');
-      if (mode === 'stock' && acq) {
-        var lotsP = lots.filter(function (l) { return l.parcelle_id === p.id && ecr['ecr_stock_terrain_' + l.id]; });
-        var sommeLots = lotsP.reduce(function (t, l) { return t + num(ecr['ecr_stock_terrain_' + l.id].montant); }, 0);
-        /* Quand le coût du lot a été ventilé (coût bâti + part de foncier), la part de foncier comptée une seconde fois est connue exactement. */
-        var ventiles = lotsP.filter(function (l) { return l._foncierVentile && l._coutBati != null; });
-        var partFoncier = ventiles.reduce(function (t, l) { return t + Math.max(0, num(ecr['ecr_stock_terrain_' + l.id].montant) - num(l._coutBati)); }, 0), exact = ventiles.length === lotsP.length;
-        if (lotsP.length && sommeLots > 0) {
-          var d = { parcelle: p, lots: lotsP.length, acquisition: num(acq.montant), stock_lots: sommeLots, part_foncier_lots: exact ? partFoncier : null, exact: exact, plafond: Math.min(num(acq.montant), exact ? partFoncier : sommeLots) };
-          doubles.push(d);
-          ajouterP(p, 'double_comptage', LIBELLES.double_comptage + ' — acquisition ' + Math.round(d.acquisition) + ' F, entrées de stock des lots ' + Math.round(sommeLots) + ' F (' + (d.exact ? 'foncier compté deux fois : ' : 'jusqu\'à ') + Math.round(d.plafond) + ' F' + (d.exact ? '' : ' comptés deux fois') + ')', { detail: d });
-        }
+      if (!acq || !mode) return;
+      var lotsDeP = lots.filter(function (l) { var pr = prog[l.programme_id]; return l.parcelle_id === p.id || (pr && pr.parcelle_id === p.id); });
+      var entreeDe = function (l) { return ecr[(l.nature === 'terrain' ? 'ecr_stock_terrain_' : 'ecr_stock_logement_') + l.id]; };
+      var avecEntree = lotsDeP.filter(function (l) { return !!entreeDe(l); });
+      /* Excédent = ce que l'entrée du lot contient au-delà de son coût hors foncier (coût de revient − quote-part de foncier). Exact pour les lots ventilés. */
+      var excedent = 0, nbVentiles = 0, nonVentiles = 0;
+      avecEntree.forEach(function (l) {
+        if (l._foncierVentile && l._coutFoncier != null) { nbVentiles++; excedent += Math.min(num(l._coutFoncier), Math.max(0, num(entreeDe(l).montant) - Math.max(0, num(l.cout_revient) - num(l._coutFoncier)))); }
+        else nonVentiles++;
+      });
+      if (excedent > 0 && mode === 'stock') {
+        var d = { parcelle: p, lots: nbVentiles, acquisition: num(acq.montant), excedent: excedent, plafond: Math.min(num(acq.montant), excedent), exact: true };
+        doubles.push(d);
+        ajouterP(p, 'double_comptage', LIBELLES.double_comptage + ' — ' + Math.round(d.plafond) + ' F comptés deux fois (achat, dette et stock) sur ' + nbVentiles + ' lot(s). Correction : Paiements › Corriger le double comptage du foncier.', { detail: d });
       }
+      if (excedent > 0 && mode === 'immobilisation')
+        ajouterP(p, 'foncier_immobilise_et_en_stock', LIBELLES.foncier_immobilise_et_en_stock + ' — ' + Math.round(Math.min(num(acq.montant), excedent)) + ' F : la parcelle est en classe 22 et les lots reprennent le foncier en stock. À arbitrer (reclassement 22 → stock ou parcelle en traitement « stock »).');
+      if (mode === 'stock' && nonVentiles > 0) ajouterP(p, 'foncier_non_ventile', LIBELLES.foncier_non_ventile + ' (' + nonVentiles + ' lot(s))');
     });
 
     /* 3. Comptes par défaut */

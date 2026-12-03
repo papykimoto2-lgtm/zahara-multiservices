@@ -62,7 +62,7 @@ function dclRendre() {
   else h += '<div class="table-wrap"><table style="font-size:12px;"><tbody>' + r.parcelles.map(function (a) {
     var s = DCL_NIV[a.niveau], p = a.parcelle;
     return '<tr><td>' + s[2] + '</td><td><strong>' + dclH(p.nom || p.reference || p.designation || p.id) + '</strong></td><td>' + dclH(a.texte) + '</td></tr>'; }).join('') + '</tbody></table></div>'
-    + (r.doubles.length ? '<div style="font-size:11px;color:var(--blanc-dim);margin-top:4px;">Double comptage : la parcelle en traitement « stock » est comptabilisée à l\'acquisition, et le coût de revient de ses lots (qui reprend la part de foncier) est aussi mis en stock. À faire arbitrer avant tout rattrapage. Quand le coût des lots a été ventilé, le montant affiché est exactement la part de foncier comptée deux fois ; sinon c\'est un plafond.</div>' : '');
+    + (r.doubles.length ? '<div style="font-size:11px;color:var(--blanc-dim);margin-top:4px;">Double comptage : la parcelle en traitement « stock » met tout son foncier en stock à l\'acquisition ; le coût de revient des lots (qui reprend leur quote-part de foncier) l\'a mis en stock une seconde fois, achat et dette compris. Le montant affiché est exact (lots ventilés). Correction : Paiements › 🧹 Corriger le double comptage du foncier (aperçu et confirmation ; entrées visées ou en exercice clos exclues, à contre-passer).</div>' : '');
 
   /* 4. Informations */
   h += '<h4 style="margin:14px 0 6px;">4. À savoir</h4><ul style="font-size:12px;line-height:1.7;margin-left:18px;">'

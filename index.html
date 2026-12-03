@@ -3931,6 +3931,7 @@ body [style*="background: rgb(239, 68, 68)"] { background:#B91C1C !important; }
           <div class="spacer"></div>
           <button class="btn btn-secondary" onclick="backfillEcrituresVersements()" title="Génère les écritures comptables manquantes pour les versements déjà saisis">🧾 Générer écritures manquantes</button>
           <button class="btn btn-secondary" onclick="backfillVentesTerrains()" title="Comptabilise les ventes de parcelles (terrains vendus) sans écriture">🗺️ Comptabiliser ventes terrains</button>
+          <button class="btn btn-secondary" onclick="corrigerDoubleComptageFoncier()" title="Réduit l'entrée en stock des lots au coût hors foncier quand leur parcelle est déjà en stock (aperçu et confirmation avant tout)">🧹 Corriger le double comptage du foncier</button>
           <button class="btn btn-secondary" onclick="backfillStockLogements()" title="Rattrapage explicite : entrées en stock manquantes des logements et sortie du coût sur les ventes déjà comptabilisées (comptes Logement — Stock et Variation requis)">🏠 Stock et sortie des logements</button>
           <button class="btn btn-secondary" onclick="backfillVentesLogements()" title="Comptabilise les ventes de logements (maisons/appartements vendus) sans écriture">🏠 Comptabiliser ventes logements</button>
           <button class="btn btn-secondary" onclick="regulariserStatutsLots()" title="Passe en « vendu » (et comptabilise la vente) les lots dont le souscripteur a atteint le seuil d'immobilisation">🔄 Régulariser les statuts</button>
@@ -39602,16 +39603,29 @@ async function comptabiliserVenteLogement(lot) {
     methode_produit: avanc ? 'avancement' : 'vente', ht_vente: htL, lot_id: lot.id,
     created_at: today()
   };
-  /* Sortie du coût de revient (optionnelle) : seulement si l'entrée en stock existe, au même montant, pour ne jamais créer un stock négatif. */
+  /* Sortie du coût de revient (optionnelle) : seulement si l'entrée en stock existe, au même montant, pour ne jamais créer un stock négatif.
+     La part de foncier déjà mise en stock par la parcelle sort du stock TERRAIN (elle n'a jamais été dans le stock logement). */
   var _cfgL = logementStockConfig();
   if (_cfgL && !_cfgL.ok) toast('⚠️ ' + _cfgL.msg, 'error', 7000);
   else if (_cfgL) {
     var _entL = DATA.ecritures.find(function(e){ return e.id === 'ecr_stock_logement_' + lot.id; }), _coutL = _entL ? (parseFloat(_entL.montant) || 0) : 0;
-    if (_coutL > 0) {
-      ecr.lignes = ecr.lignes.concat([
-        { compte: _cfgL.variation, sens: 'D', montant: _coutL, libelle: 'Sortie de stock logement — ' + lib },
-        { compte: _cfgL.stock,     sens: 'C', montant: _coutL, libelle: 'Sortie de stock logement — ' + lib }]);
-      ecr.cout_sorti = _coutL;
+    var _partF = foncierDejaEnStock(lot), _batiAttendu = Math.max(0, (parseFloat(lot.cout_revient) || 0) - _partF);
+    if (_coutL > 0 || (_batiAttendu <= 0 && _partF > 0)) {
+      if (_coutL > 0) {
+        ecr.lignes = ecr.lignes.concat([
+          { compte: _cfgL.variation, sens: 'D', montant: _coutL, libelle: 'Sortie de stock logement — ' + lib },
+          { compte: _cfgL.stock,     sens: 'C', montant: _coutL, libelle: 'Sortie de stock logement — ' + lib }]);
+        ecr.cout_sorti = _coutL;
+      }
+      var _cdT = (DATA.params && DATA.params.comptes_defaut) || {};
+      if (_partF > 0) {
+        if (String(_cdT.terrain_stock || '').trim() && String(_cdT.terrain_variation || '').trim()) {
+          ecr.lignes = ecr.lignes.concat([
+            { compte: _cdT.terrain_variation, sens: 'D', montant: _partF, libelle: 'Sortie du foncier (stock parcelle) — ' + lib },
+            { compte: _cdT.terrain_stock,     sens: 'C', montant: _partF, libelle: 'Sortie du foncier (stock parcelle) — ' + lib }]);
+          ecr.foncier_sorti = _partF;
+        } else toast('⚠️ Logement ' + (lot.numero || '') + ' : part de foncier ' + Math.round(_partF).toLocaleString('fr-FR') + ' F non sortie du stock des terrains (comptes « Terrain — Stock » et « Variation » à paramétrer).', 'warn', 7000);
+      }
     } else toast('⚠️ Logement ' + (lot.numero || '') + ' vendu sans sortie de coût : entrée en stock absente (coût de revient non saisi ou exercice clos).', 'warn', 7000);
   }
   var idx = DATA.ecritures.findIndex(function(e){ return e.id === ecr.id; });
@@ -39727,8 +39741,13 @@ function logementStockConfig() {
 }
 async function comptabiliserEntreeStockLogement(lot) {
   if (!lot || lot.nature === 'terrain') return null;
-  var cfg = logementStockConfig(), ecrId = 'ecr_stock_logement_' + lot.id, cout = parseFloat(lot.cout_revient) || 0;
+  var cfg = logementStockConfig(), ecrId = 'ecr_stock_logement_' + lot.id, dejaF = foncierDejaEnStock(lot), cout = Math.max(0, (parseFloat(lot.cout_revient) || 0) - dejaF);
   var exist = DATA.ecritures.find(function(e){ return e.id === ecrId; });
+  var _vL = DATA.ecritures.find(function(e){ return e.id === 'ecr_vente_logement_' + lot.id; });
+  if (exist && _vL && (ecrEstValidee(_vL) || exerciceEstClos(_vL.date, _vL.division)) && Math.round(parseFloat(exist.montant) || 0) !== Math.round(cout)) {
+    toast('⚠️ Logement ' + (lot.numero || '') + ' : la vente est déjà visée ou en exercice clos, l\'entrée en stock n\'est pas modifiée pour rester cohérente avec sa sortie.', 'warn', 7000);
+    return exist;
+  }
   if (cfg && !cfg.ok) { toast('⚠️ ' + cfg.msg, 'error', 7000); return null; }
   if (!cfg || cout <= 0) {            /* rien à stocker : retirer une éventuelle écriture obsolète, sauf si elle est visée ou en exercice clos */
     if (exist && !ecrEstValidee(exist) && !exerciceEstClos(exist.date, exist.division)) await deleteRecord('ecritures', ecrId, { skipIntegrity: true });
@@ -39744,7 +39763,7 @@ async function comptabiliserEntreeStockLogement(lot) {
   var lib = 'Mise en stock logement ' + (lot.numero || '') + (prog ? ' — ' + prog.nom : '');
   var ecr = { id: ecrId, ref: 'SL-' + (lot.numero || lot.id), date: date, piece: 'SL-' + (lot.numero || ''), libelle: lib,
     lignes: [ { compte: cfg.stock, sens: 'D', montant: cout, libelle: 'Entrée stock — ' + lib }, { compte: cfg.variation, sens: 'C', montant: cout, libelle: 'Production stockée — ' + lib } ],
-    compte_debit: cfg.stock, compte_credit: cfg.variation, montant: cout, division: division, type: 'actif', journal: 'ST', _auto: 'stock_logement', lot_id: lot.id, created_at: today() };
+    compte_debit: cfg.stock, compte_credit: cfg.variation, montant: cout, division: division, type: 'actif', journal: 'ST', _auto: 'stock_logement', lot_id: lot.id, foncier_exclu: dejaF, created_at: today() };
   var idx = DATA.ecritures.findIndex(function(e){ return e.id === ecr.id; });
   if (idx >= 0) DATA.ecritures[idx] = ecr; else DATA.ecritures.push(ecr);
   await dbPut('ecritures', ecr);
@@ -39780,6 +39799,74 @@ async function backfillStockLogements() {
   toast('🏠 ' + ne + ' entrée(s) en stock, ' + ns + ' sortie(s) de coût passée(s).' + (closes.length || sansDate.length ? ' Ignorés : ' + closes.length + ' en exercice clos, ' + sansDate.length + ' sans date de vente.' : ''), 'success', 8000);
 }
 
+/* ── DOUBLE COMPTAGE DU FONCIER ──
+   Une parcelle en traitement « stock » met TOUT son coût en stock à l'acquisition (ecr_acq_parcelle_<id>). Le coût de revient d'un lot ventilé
+   reprend ensuite sa quote-part de foncier (lot._coutFoncier) : mise en stock une seconde fois par l'entrée du lot, achat et dette compris.
+   Règle : l'entrée du lot ne porte que le coût hors foncier (lot._coutBati) ; la sortie à la vente, elle, sort le coût complet.
+   Parcelle en « immobilisation » ou sans traitement : aucune exclusion (la parcelle n'est pas en stock). */
+function foncierDejaEnStock(lot) {
+  if (!lot || !lot._foncierVentile) return 0;
+  var part = parseFloat(lot._coutFoncier) || 0; if (part <= 0) return 0;
+  var prog = (DATA.programmes || []).find(function(p){ return p.id === lot.programme_id; }), pid = lot.parcelle_id || (prog && prog.parcelle_id) || '';
+  if (!pid) return 0;
+  var parc = (DATA.parcelles || []).find(function(p){ return p.id === pid; });
+  if (!parc || typeof fonTraitementCompta !== 'function' || fonTraitementCompta(parc) !== 'stock') return 0;
+  return (DATA.ecritures || []).some(function(e){ return e.id === 'ecr_acq_parcelle_' + pid; }) ? part : 0;
+}
+/* Après l'écriture (ou le retrait) de l'acquisition d'une parcelle : remet à jour l'entrée en stock de ses lots. Respecte visa et exercices clos. */
+async function resynchroniserStockLotsParcelle(parcelle) {
+  if (!parcelle) return 0;
+  var progIds = (DATA.programmes || []).filter(function(pr){ return pr.parcelle_id === parcelle.id; }).map(function(pr){ return pr.id; }), n = 0;
+  var lots = (DATA.lots || []).filter(function(l){ return l.parcelle_id === parcelle.id || progIds.indexOf(l.programme_id) >= 0; });
+  for (var i = 0; i < lots.length; i++) {
+    var l = lots[i];
+    try {
+      if (l.nature === 'terrain') { if (await comptabiliserEntreeStockTerrain(l)) n++; }
+      else {
+        await comptabiliserEntreeStockLogement(l);
+        var v = DATA.ecritures.find(function(e){ return e.id === 'ecr_vente_logement_' + l.id; });
+        if (l.statut === 'vendu' && v && !ecrEstValidee(v) && !exerciceEstClos(v.date, v.division) && String(l.date_vente || '').trim()) await comptabiliserVenteLogement(l);
+      }
+    } catch (e) { console.error('resynchronisation stock lot', l.id, e); }
+  }
+  return n;
+}
+/* Rattrapage explicite (jamais automatique) : corrige les entrées en stock des lots qui reprennent le foncier déjà mis en stock par la parcelle. */
+async function corrigerDoubleComptageFoncier() {
+  var cibles = [];
+  (DATA.lots || []).forEach(function(l){
+    var part = foncierDejaEnStock(l); if (part <= 0) return;
+    var terrain = l.nature === 'terrain', e = DATA.ecritures.find(function(x){ return x.id === (terrain ? 'ecr_stock_terrain_' : 'ecr_stock_logement_') + l.id; });
+    if (!e) return;
+    var attendu = Math.max(0, (parseFloat(l.cout_revient) || 0) - part), actuel = parseFloat(e.montant) || 0;
+    if (Math.round(actuel) <= Math.round(attendu)) return;
+    var raison = null;
+    if (ecrEstValidee(e) || exerciceEstClos(e.date, e.division)) raison = 'entrée visée ou en exercice clos';
+    else if (!terrain && l.statut === 'vendu') {
+      var v = DATA.ecritures.find(function(x){ return x.id === 'ecr_vente_logement_' + l.id; });
+      if (v && (ecrEstValidee(v) || exerciceEstClos(v.date, v.division))) raison = 'vente visée ou en exercice clos';
+      else if (v && !String(l.date_vente || '').trim()) raison = 'vente sans date';
+    }
+    cibles.push({ lot: l, terrain: terrain, excedent: actuel - attendu, raison: raison });
+  });
+  if (!cibles.length) { toast('Aucun double comptage du foncier détecté sur les entrées en stock des lots.', 'success', 6000); return; }
+  var ok = cibles.filter(function(c){ return !c.raison; }), bloques = cibles.filter(function(c){ return c.raison; });
+  var tot = ok.reduce(function(t, c){ return t + c.excedent; }, 0), totB = bloques.reduce(function(t, c){ return t + c.excedent; }, 0);
+  if (!ok.length) { toast('⚠️ ' + bloques.length + ' lot(s) concerné(s), tous bloqués (visa, exercice clos ou vente sans date) : ' + Math.round(totB).toLocaleString('fr-FR') + ' F à corriger par contre-passation.', 'warn', 9000); return; }
+  if (!confirm('Double comptage du foncier :\n• ' + ok.length + ' entrée(s) en stock à corriger (' + Math.round(tot).toLocaleString('fr-FR') + ' F retirés des achats, de la dette et du stock)\n• ' + bloques.length + ' lot(s) bloqué(s) (' + Math.round(totB).toLocaleString('fr-FR') + ' F) : à contre-passer à la main\n\nChaque entrée est réduite au coût hors foncier ; la sortie à la vente reste au coût complet. Continuer ?')) return;
+  var n = 0;
+  for (var i = 0; i < ok.length; i++) {
+    var l = ok[i].lot;
+    try {
+      if (ok[i].terrain) await comptabiliserEntreeStockTerrain(l);
+      else { await comptabiliserEntreeStockLogement(l); if (l.statut === 'vendu' && DATA.ecritures.some(function(x){ return x.id === 'ecr_vente_logement_' + l.id; })) await comptabiliserVenteLogement(l); }
+      n++;
+    } catch (e) { console.error(e); }
+  }
+  if (typeof buildBalance === 'function') buildBalance();
+  toast('🧹 ' + n + ' entrée(s) en stock corrigée(s).' + (bloques.length ? ' ' + bloques.length + ' lot(s) bloqué(s) à contre-passer.' : ''), 'success', 8000);
+}
+
 /* ── ACQUISITION + ENTRÉE EN STOCK d'un lot terrain (inventaire permanent) ──
    À la mise en stock (coût = foncier + viabilisation) :
      D 601 Achat terrain ....... coût     C 401/521 Contrepartie ... coût
@@ -39795,8 +39882,14 @@ async function comptabiliserEntreeStockTerrain(lot) {
   var cVar   = requireCompteDefaut('terrain_variation');
   var cAchat = requireCompteDefaut('terrain_achat');
   var cContre= requireCompteDefaut('terrain_contrepartie');
-  var cout = parseFloat(lot.cout_revient) || 0;
+  /* Part de foncier déjà mise en stock par l'acquisition de la parcelle : exclue ici, sinon le foncier est compté deux fois (achat, dette et stock). */
+  var coutLot = parseFloat(lot.cout_revient) || 0, dejaF = foncierDejaEnStock(lot), cout = Math.max(0, coutLot - dejaF);
   var ecrId = 'ecr_stock_terrain_' + lot.id;
+  var _exT = DATA.ecritures.find(function(e){ return e.id === ecrId; });
+  if (_exT && (ecrEstValidee(_exT) || exerciceEstClos(_exT.date, _exT.division)) && Math.round(parseFloat(_exT.montant) || 0) !== Math.round(cout)) {
+    toast('⚠️ Entrée en stock du terrain ' + (lot.numero || '') + ' déjà visée ou en exercice clos : montant non modifié (contre-passer puis refaire).', 'warn', 7000);
+    return _exT;
+  }
   if (!cStock || cout <= 0) { /* rien à stocker → retirer une éventuelle écriture obsolète */
     if (DATA.ecritures.some(function(e){ return e.id === ecrId; })) await deleteRecord('ecritures', ecrId, { skipIntegrity: true });
     return null;
@@ -39817,7 +39910,7 @@ async function comptabiliserEntreeStockTerrain(lot) {
     ],
     compte_debit: cStock, compte_credit: cContre, montant: cout,
     division: (prog && prog.division_id) || '',
-    type: 'actif', journal: 'ST', _auto: 'stock_terrain', created_at: today()
+    type: 'actif', journal: 'ST', _auto: 'stock_terrain', foncier_exclu: dejaF, created_at: today()
   };
   var idx = DATA.ecritures.findIndex(function(e){ return e.id === ecr.id; });
   if (idx >= 0) DATA.ecritures[idx] = ecr; else DATA.ecritures.push(ecr);
@@ -135201,7 +135294,7 @@ function _fonLigne(compte, sens, montant, libelle) { return { compte: compte, se
 async function comptabiliserAcquisitionParcelle(p) {
   if (!DATA.ecritures) DATA.ecritures = [];
   var id = 'ecr_acq_parcelle_' + p.id, mode = fonTraitementCompta(p), cout = fonCoutAcquisition(p);
-  if (!mode || cout.total <= 0) { var r0 = await _fonRetirerEcriture(id); return { ok: true, ecriture: null, retire: r0.retire, verrou: r0.verrou }; }
+  if (!mode || cout.total <= 0) { var r0 = await _fonRetirerEcriture(id); try { await resynchroniserStockLotsParcelle(p); } catch (e) {} return { ok: true, ecriture: null, retire: r0.retire, verrou: r0.verrou }; }
   var cContre = requireCompteDefaut('terrain_contrepartie'), lib = 'Acquisition parcelle ' + (p.ref || p.id) + (p.commune ? ' — ' + p.commune : ''), lignes = [], cptDeb, cptCred;
   if (mode === 'immobilisation') {
     var cImmo = fonCompteConforme('parcelle_immo');
@@ -135218,6 +135311,7 @@ async function comptabiliserAcquisitionParcelle(p) {
   var res = await _fonPoserEcriture(id, { ref: 'ACQ-' + (p.ref || p.id), date: p.date_acquisition || p.created_at || today(), piece: 'ACQ-' + (p.ref || ''), libelle: lib, lignes: lignes,
     compte_debit: cptDeb, compte_credit: cptCred, montant: cout.total, division: (prog && prog.division_id) || '', type: 'actif', journal: 'OD', _auto: 'acquisition_parcelle_' + mode, parcelle_id: p.id, created_at: today() });
   if (res.verrou) return { ok: false, verrou: res.verrou, ecriture: res.ecriture || null };
+  try { await resynchroniserStockLotsParcelle(p); } catch (e) { console.error(e); }
   return { ok: true, ecriture: res.ecriture };
 }
 /* Sortie de la parcelle à la cession, au prorata de la superficie cédée. Retourne le montant sorti. */

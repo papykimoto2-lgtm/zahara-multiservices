@@ -69,15 +69,6 @@ test('parcelle : sans traitement, acquisition absente', () => {
   assert.deepEqual(an({ parcelles: [p({ cout_total: 0 })] }).parcelles, []);
 });
 
-test('double comptage : parcelle en stock ET lots en stock, plafond = le plus petit des deux', () => {
-  const r = an({ parcelles: [{ id: 'pc', cout_total: 50000000, traitement_compta: 'stock' }], lots: [lot('a', { statut: 'disponible' }), lot('b', { statut: 'disponible' })],
-    ecritures: [e('ecr_acq_parcelle_pc', 50000000), e('ecr_stock_terrain_a', 12000000), e('ecr_stock_terrain_b', 18000000)] });
-  assert.equal(r.doubles.length, 1); assert.equal(r.doubles[0].plafond, 30000000); assert.equal(r.resume.doubles, 1); assert.equal(r.resume.double_plafond, 30000000);
-  assert.equal(r.parcelles[0].niveau, 'rouge');
-  // parcelle en immobilisation : jamais de double comptage de ce type
-  assert.equal(an({ parcelles: [{ id: 'pc', cout_total: 5e7, traitement_compta: 'immobilisation' }], lots: [lot('a', { statut: 'disponible' })], ecritures: [e('ecr_acq_parcelle_pc'), e('ecr_stock_terrain_a')] }).doubles.length, 0);
-});
-
 test('informations : seuil de passage à « vendu », méthode logement, versements sans écriture', () => {
   const r = an({ params: { comptes_defaut: CD, seuil_immobilisation_pct: 50, vente_logement_methode: 'avancement' }, versements: [{ id: 'v1', montant: 100 }, { id: 'v2', montant: 50, statut: 'annule' }, { id: 'v3', montant: 70 }], ecritures: [e('ecr_vrs_v3')] });
   assert.equal(r.info.seuil_vendu_pct, 50); assert.equal(r.info.methode_logement, 'avancement'); assert.equal(r.info.versements_sans_ecriture, 1); assert.equal(r.info.versements_sans_ecriture_montant, 100);
@@ -128,12 +119,44 @@ test('comptes logement : stock facultatif, variation « manquante » si le stock
   assert.equal(an({ lots: [lg('L')] }).comptes.find(c => c.cle === 'logement_stock').etat, 'facultatif');
 });
 
-test('double comptage du foncier : exact quand le coût des lots est ventilé (coût bâti + part de foncier)', () => {
-  const lots = [lot('a', { statut: 'disponible', _foncierVentile: true, _coutBati: 4000000 }), lot('b', { statut: 'disponible', _foncierVentile: true, _coutBati: 6000000 })];
-  const r = an({ parcelles: [{ id: 'pc', cout_total: 50000000, traitement_compta: 'stock' }], lots,
+/* ── Double comptage du foncier (règle de la correction : l'entrée d'un lot = coût de revient − quote-part de foncier) ── */
+const lv = (id, cout, part, o) => lot(id, { statut: 'disponible', cout_revient: cout, _foncierVentile: true, _coutFoncier: part, _coutBati: cout - part, ...o });
+const PS = { id: 'pc', cout_total: 50000000, traitement_compta: 'stock' };
+
+test('double comptage : parcelle en stock et entrées de lots reprenant le foncier — chiffré exactement', () => {
+  const r = an({ parcelles: [PS], lots: [lv('a', 12000000, 8000000), lv('b', 18000000, 12000000)],
     ecritures: [e('ecr_acq_parcelle_pc', 50000000), e('ecr_stock_terrain_a', 12000000), e('ecr_stock_terrain_b', 18000000)] });
-  const d = r.doubles[0]; assert.equal(d.exact, true); assert.equal(d.part_foncier_lots, (12000000 - 4000000) + (18000000 - 6000000)); assert.equal(d.plafond, 20000000);
-  assert.match(r.parcelles[0].texte, /foncier compté deux fois : 20000000 F/);
-  const mixte = an({ parcelles: [{ id: 'pc', cout_total: 5e7, traitement_compta: 'stock' }], lots: [lots[0], lot('c', { statut: 'disponible' })], ecritures: [e('ecr_acq_parcelle_pc', 5e7), e('ecr_stock_terrain_a', 12e6), e('ecr_stock_terrain_c', 9e6)] });
-  assert.equal(mixte.doubles[0].exact, false); assert.equal(mixte.doubles[0].part_foncier_lots, null);
+  const d = r.doubles[0]; assert.equal(d.exact, true); assert.equal(d.excedent, 20000000); assert.equal(d.plafond, 20000000); assert.equal(d.lots, 2);
+  assert.equal(r.parcelles.find(x => x.k === 'double_comptage').niveau, 'rouge'); assert.equal(r.resume.double_plafond, 20000000);
+});
+
+test('double comptage corrigé : entrées réduites au coût hors foncier → plus aucune anomalie', () => {
+  const r = an({ parcelles: [PS], lots: [lv('a', 12000000, 8000000), lv('b', 18000000, 12000000)],
+    ecritures: [e('ecr_acq_parcelle_pc', 50000000), e('ecr_stock_terrain_a', 4000000), e('ecr_stock_terrain_b', 6000000)] });
+  assert.equal(r.doubles.length, 0); assert.deepEqual(r.parcelles, []);
+});
+
+test('le plafond ne dépasse jamais le coût d\'acquisition ; les logements comptent aussi', () => {
+  const r = an({ parcelles: [{ ...PS, cout_total: 10000000 }], lots: [lv('m', 40000000, 30000000, { nature: 'logement' })], ecritures: [e('ecr_acq_parcelle_pc', 10000000), e('ecr_stock_logement_m', 40000000)] });
+  assert.equal(r.doubles[0].excedent, 30000000); assert.equal(r.doubles[0].plafond, 10000000);
+});
+
+test('lots non ventilés : pas de preuve de double comptage, simple vérification', () => {
+  const r = an({ parcelles: [PS], lots: [lot('a', { statut: 'disponible' })], ecritures: [e('ecr_acq_parcelle_pc', 50000000), e('ecr_stock_terrain_a', 12000000)] });
+  assert.equal(r.doubles.length, 0); assert.deepEqual(r.parcelles.map(x => x.k), ['foncier_non_ventile']); assert.equal(r.parcelles[0].niveau, 'info');
+});
+
+test('parcelle immobilisée dont les lots reprennent le foncier en stock : signalé, non corrigé automatiquement', () => {
+  const r = an({ parcelles: [{ ...PS, traitement_compta: 'immobilisation' }], lots: [lv('a', 12000000, 8000000)], ecritures: [e('ecr_acq_parcelle_pc', 50000000), e('ecr_stock_terrain_a', 12000000)] });
+  assert.deepEqual(r.parcelles.map(x => x.k), ['foncier_immobilise_et_en_stock']); assert.equal(r.parcelles[0].niveau, 'rouge'); assert.equal(r.doubles.length, 0);
+});
+
+test('logement vendu : la part de foncier doit sortir du stock des terrains', () => {
+  const p = { comptes_defaut: CDL };
+  const m = lv('m', 45000000, 25000000, { nature: 'logement', statut: 'vendu' });
+  const sans = an({ params: p, parcelles: [PS], lots: [m], clients: [cl('m')], ecritures: [e('ecr_acq_parcelle_pc', 50000000), e('ecr_stock_logement_m', 20000000), ventes('m', true)] });
+  assert.ok(sans.lots.some(x => x.k === 'logement_sortie_foncier_absente'));
+  const avec = { ...ventes('m', true) }; avec.lignes = avec.lignes.concat([{ compte: '6031', sens: 'D', montant: 25e6 }, { compte: '335', sens: 'C', montant: 25e6 }]);
+  const ok = an({ params: p, parcelles: [PS], lots: [m], clients: [cl('m')], ecritures: [e('ecr_acq_parcelle_pc', 50000000), e('ecr_stock_logement_m', 20000000), avec] });
+  assert.equal(ok.lots.some(x => x.k === 'logement_sortie_foncier_absente'), false);
 });
